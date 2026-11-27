@@ -22,6 +22,7 @@ CANDIDATES = {
     "Raphaël Glucksmann": "glucksmann",
     "Édouard Philippe": "edouard philippe",
     "Gabriel Attal": "gabriel attal",
+    "Dominique de Villepin": "villepin",
 }
 CHANNELS = ["@franceinfo", "@FRANCE24", "@BFMTV", "@RTLFrance", "@lemondefr", "@PublicSenat"]
 BASE_URL = "https://www.googleapis.com/youtube/v3/"
