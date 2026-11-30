@@ -138,6 +138,39 @@ def test_lineup_choice_and_institute_dedup_order():
     assert sorted(p.id for p in chosen) == ["elabe", "ifop-old"]
 
 
+def test_equivalent_spellings_are_one_candidate():
+    # regression: without --field, "Éric Zemmour" and "Eric Zemmour" passed the line-up check but were
+    # averaged as two rows (Macron 60 + Zemmour 40 + Zemmour 40 = 140 %)
+    polls = [_poll("p1", "Ifop", {"Emmanuel Macron": 60, "Éric Zemmour": 40}),
+             _poll("p2", "Elabe", {"Emmanuel Macron": 60, "Eric Zemmour": 40})]
+    ref = build_reference(polls, 1, date(2022, 4, 8))
+    shares = {k: v for k, v in ref.items() if not k.startswith("_")}
+    assert {p["id"] for p in ref["_polls"]} == {"p1", "p2"} and ref["_excluded"] == []
+    assert shares == {"Emmanuel Macron": 60.0, "Éric Zemmour": 40.0}       # one Zemmour row, accented
+    assert abs(sum(shares.values()) - 100) < 1e-9
+    assert ref["_spread"] == {"Emmanuel Macron": [60.0, 60.0], "Éric Zemmour": [40.0, 40.0]}
+    # same through the default CLI run (no --field)
+    rows = ("poll_id,institute,fieldwork_start,fieldwork_end,sample,rolling,round,hypothesis,candidate,pct,link\n"
+            "p1,Ifop,2022-04-06,2022-04-07,1000,0,1,,Emmanuel Macron,60,\n"
+            "p1,Ifop,2022-04-06,2022-04-07,1000,0,1,,Éric Zemmour,40,\n"
+            "p2,Elabe,2022-04-06,2022-04-07,1000,0,1,,Emmanuel Macron,60,\n"
+            "p2,Elabe,2022-04-06,2022-04-07,1000,0,1,,Eric Zemmour,40,\n")
+    out = _write("", ".json")
+    main(["--csv", _write(rows, ".csv"), "--before", "2022-04-08", "--out", out])
+    cli = json.load(open(out, encoding="utf-8"))
+    assert len(cli["_polls"]) == 2
+    assert {k: v for k, v in cli.items() if not k.startswith("_")} == {"Emmanuel Macron": 60.0, "Éric Zemmour": 40.0}
+    # a --field spelling still wins for display
+    ref = build_reference(polls, 1, date(2022, 4, 8), field_names=["Emmanuel Macron", "Eric Zemmour"])
+    assert "Eric Zemmour" in ref and "Éric Zemmour" not in ref
+    # one poll listing the same candidate twice is a data error
+    try:
+        aggregate([_poll("bad", "BVA", {"Eric Zemmour": 20, "Éric Zemmour": 20, "Emmanuel Macron": 60})], date(2022, 4, 8))
+        assert False, "aggregate accepted a duplicated candidate"
+    except ValueError:
+        pass
+
+
 if __name__ == "__main__":
     test_select_and_aggregate()
     test_all_waves_keeps_rolling()
@@ -145,4 +178,5 @@ if __name__ == "__main__":
     test_window_weeks()
     test_incompatible_lineups_are_not_mixed()
     test_lineup_choice_and_institute_dedup_order()
+    test_equivalent_spellings_are_one_candidate()
     print("all poll tests passed")

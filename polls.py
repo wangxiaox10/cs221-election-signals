@@ -34,6 +34,7 @@ import json
 import math
 import sys
 import urllib.request
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -184,10 +185,29 @@ def select(polls: list[Poll], round_: int = 1, before: date | None = None, windo
     return sorted(chosen, key=lambda p: (p.end, p.institute))
 
 
+def display_names(polls: list[Poll], targets: list[str] | None = None) -> dict[str, str]:
+    """One display name per normalized candidate key: the target spelling when one matches, else the
+    spelling most polls use, ties going to the accented form (Éric over Eric), then alphabetical."""
+    by_target = {normalize(t): t for t in targets or []}
+    spellings: dict[str, Counter] = {}
+    for p in polls:
+        for name in p.shares:
+            spellings.setdefault(normalize(name), Counter())[name] += 1
+    out = {}
+    for key, counts in spellings.items():
+        out[key] = by_target.get(key) or max(
+            counts, key=lambda n: (counts[n], sum(not c.isascii() for c in n), [-ord(c) for c in n]))
+    return out
+
+
 def aggregate(polls: list[Poll], as_of: date, half_life_days: float = 5.0,
               targets: list[str] | None = None) -> dict:
     """Weighted average per candidate over polls that all tested the same line-up;
-    returns {"shares", "spread", "weights"}."""
+    returns {"shares", "spread", "weights"}.
+
+    Shares and ranges are accumulated by the same normalized key as lineup(), so spellings such as
+    "Éric Zemmour" and "Eric Zemmour" are one candidate, shown under a single display name.
+    """
     if len({lineup(p) for p in polls}) > 1:
         raise ValueError("polls test different candidate line-ups; select() keeps a single one")
     num, den, values = {}, {}, {}
@@ -196,12 +216,18 @@ def aggregate(polls: list[Poll], as_of: date, half_life_days: float = 5.0,
         age = max((as_of - p.end).days, 0)
         w = 0.5 ** (age / half_life_days) * math.sqrt(max(p.sample, 1.0))
         weights[p.id] = w
-        for name, pct in map_names(p.shares, targets).items():
-            num[name] = num.get(name, 0.0) + w * pct
-            den[name] = den.get(name, 0.0) + w
-            values.setdefault(name, []).append(pct)
-    shares = {n: num[n] / den[n] for n in num}
-    spread = {n: (min(v), max(v)) for n, v in values.items()}
+        seen = set()
+        for name, pct in p.shares.items():
+            key = normalize(name)
+            if key in seen:
+                raise ValueError(f"poll {p.id} lists {name!r} twice under different spellings")
+            seen.add(key)
+            num[key] = num.get(key, 0.0) + w * pct
+            den[key] = den.get(key, 0.0) + w
+            values.setdefault(key, []).append(pct)
+    names = display_names(polls, targets)
+    shares = {names[k]: num[k] / den[k] for k in num}
+    spread = {names[k]: (min(v), max(v)) for k, v in values.items()}
     return {"shares": dict(sorted(shares.items(), key=lambda kv: -kv[1])), "spread": spread, "weights": weights}
 
 
