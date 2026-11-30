@@ -110,6 +110,7 @@ class RankerConfig:
     channel_damping: float = 0.75      # channel weight = n_videos ** -damping (1.0 = every channel equal total)
     split_attention: bool = True       # share a multi-candidate video's attention
     description_only_share: float = 0.3  # attention passed on when only the description names a candidate
+    reach_field: str = "viewCount"     # statistics key used as reach; a backtest can use a time-correct count
     dedup_window_days: float = 3.0
     n_bootstrap: int = 500
     seed: int = 0
@@ -194,7 +195,7 @@ class CandidateRanker:
             if not attr:
                 continue
             st = v.get("statistics", {})
-            views = _num(st, "viewCount")
+            views = _num(st, cfg.reach_field)
             age = max((now - _parse_time(v["snippet"]["publishedAt"])).total_seconds() / 86400, 0.05)
             mature = views / (1 - math.exp(-age / cfg.view_saturation_days))
             eng = (_num(st, "likeCount") + 2 * _num(st, "commentCount")) / max(views, 1.0)
@@ -245,7 +246,7 @@ class CandidateRanker:
         total = sum(base.values())
         out = []
         for j, n in enumerate(names):
-            out.append(dict(candidate=n, score=base[n], share=base[n] / total,
+            out.append(dict(candidate=n, score=base[n], share=base[n] / total if total > 0 else 0.0,
                             ci90=(float(np.percentile(boot[:, j], 5)), float(np.percentile(boot[:, j], 95))),
                             p_top1=float((ranks[:, j] == 1).mean()),
                             median_rank=int(np.median(ranks[:, j])),

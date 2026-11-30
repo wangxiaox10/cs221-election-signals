@@ -9,6 +9,9 @@ youtube-pilot*/
 # hand-maintained poll inputs are data, keep them
 !polls_2027.csv
 
+# collected YouTube API data (terms: refresh or delete after 30 days)
+backtest_2022_videos.json
+
 # collected YouTube comments (terms: refresh or delete after 30 days)
 comments.json
 label_me.csv
