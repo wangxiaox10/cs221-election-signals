@@ -81,20 +81,26 @@ def resolve_channel(handle, expected):
 
 
 def video_ids_since(playlist, since, limit):
-    """Walk the uploads playlist (newest first) until `since`. Returns (ids, reached_since)."""
+    """Walk the uploads playlist (newest first) until `since`. Returns (ids, complete).
+
+    At most `limit` ids are returned. `complete` is False only when another in-window video exists
+    beyond the cap; when exactly `limit` videos are in the window (the next item is older than
+    `since`, or the playlist ends) it stays True, which may cost one extra page to confirm.
+    """
     ids, token = [], None
-    while len(ids) < limit:
+    while True:
         page = get("playlistItems", part="contentDetails", playlistId=playlist,
                    maxResults=50, **({"pageToken": token} if token else {}))
         for it in page.get("items", []):
             published = it["contentDetails"].get("videoPublishedAt")
             if published and datetime.fromisoformat(published.replace("Z", "+00:00")) < since:
                 return ids, True
+            if len(ids) >= limit:
+                return ids, False
             ids.append(it["contentDetails"]["videoId"])
         token = page.get("nextPageToken")
         if not token:
             return ids, True
-    return ids[:limit], False
 
 
 def fetch_videos(ids):
