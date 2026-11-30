@@ -101,8 +101,8 @@ python test_stance.py
 ```
 
 - **Fetch.** Top-level comments of videos that name a candidate, at 1 quota unit per 100 comments, 3 pages per video by default. Only the API reason `commentsDisabled` means a video has no comments. Quota, permission and other errors stop the run instead of being read as empty.
-- **Target.** The candidates a comment names. Otherwise, the video's main candidate. A debate comment that names nobody is skipped.
-- **Classifiers.** `lexicon` uses French cue words with clause-level negation. It works offline but is weak, a floor to beat. `nli` is zero-shot with a multilingual NLI model (`pip install transformers torch`; the model downloads on first use).
+- **Target.** The candidates a comment names. Otherwise, the video's main candidate, but only if one candidate leads the video outright: a comment naming nobody under an evenly split debate is skipped.
+- **Classifiers.** `lexicon` uses French cue words with clause-level negation. When a comment names several candidates, each is scored only on the clauses about them, so "Bravo Villepin, Mélenchon est un menteur" is support for Villepin and opposition to Mélenchon. A clause naming nobody continues the previous clause's subject; one before any name, or naming two candidates at once, counts for nobody. It works offline but is weak, a floor to beat. `nli` is zero-shot with a multilingual NLI model (`pip install transformers torch`; the model downloads on first use).
 - **Aggregation.** One stance per commenter per candidate (the majority of their comments), so a few prolific accounts can't dominate. The output gives support, oppose and neutral counts, plus the support share among expressed views with a 95% Wilson interval.
 - **Check before trusting.** Export a sample, fill `label` with `support` / `oppose` / `neutral`, and compare each backend's accuracy and macro-F1 against the majority-class baseline.
 

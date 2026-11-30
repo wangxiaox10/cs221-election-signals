@@ -91,16 +91,19 @@ def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relev
 
 def targets(comment_text: str, video_attr: dict[str, float], ranker: CandidateRanker,
             main_share: float = 0.5) -> list[str]:
-    """Candidates the comment is about: those it names, else the video's main candidate."""
+    """Candidates the comment is about: those it names, else the video's main candidate (only when
+    one candidate leads the video's attribution outright and holds at least `main_share` of it)."""
     text = normalize(comment_text)
     named = [c.name for c in ranker.candidates if c.match(text, proxies=False) > 0]
     if named:
         return named
     if not video_attr:
         return []
-    top, share = max(video_attr.items(), key=lambda kv: kv[1])
+    ranked = sorted(video_attr.items(), key=lambda kv: -kv[1])
+    (top, share), runner_up = ranked[0], (ranked[1][1] if len(ranked) > 1 else 0.0)
     total = sum(video_attr.values()) or 1
-    return [top] if share / total >= main_share else []
+    # fall back only to a unique leading candidate: an evenly split debate gives no target
+    return [top] if share > runner_up and share / total >= main_share else []
 
 
 # --------------------------------------------------------------------------- classifiers
@@ -111,8 +114,18 @@ def _cues(words):
 
 class LexiconClassifier:
     """French cue words with simple negation. Transparent and offline, but weak: treat it as a floor
-    and a test double, and check it against hand labels before trusting it."""
+    and a test double, and check it against hand labels before trusting it.
+
+    Target-aware: when a comment names several candidates, only the clauses about the requested
+    candidate are scored. A clause that names nobody continues the previous clause's subject
+    ("Mélenchon est un menteur et un danger"); clauses before any name, or naming several
+    candidates at once, are ambiguous and count for nobody.
+    """
     name = "lexicon"
+
+    def __init__(self, candidates=None):
+        self.candidates = candidates if candidates is not None else CandidateRanker().candidates
+        self.by_name = {c.name: c for c in self.candidates}
     SUPPORT = _cues(["bravo", "merci", "soutien", "je soutiens", "je vote pour", "je voterai pour", "voter pour",
                      "allez", "courage", "le seul", "la seule", "enfin quelqu un", "excellent", "excellente",
                      "brillant", "brillante", "j adore", "vive", "on est avec",
@@ -144,12 +157,34 @@ class LexiconClassifier:
                     plain += 1
         return plain, neg
 
-    def classify(self, text: str, target: str) -> tuple[str, float]:
+    SPLIT = re.compile(r"[,.;:!?]+| mais | et ")
+
+    def segments(self, text: str, target: str) -> list[str]:
+        """The normalised parts of `text` attributable to `target`."""
         t = normalize(text)
+        if target not in self.by_name:
+            return [t]
+        clauses = [c for c in self.SPLIT.split(t) if c.strip()]
+        named = [[c.name for c in self.candidates if c.match(cl, proxies=False) > 0] for cl in clauses]
+        if len({n for ns in named for n in ns}) <= 1:
+            return [t]                       # one candidate (or none) named: the whole comment is about it
+        out, subject = [], None
+        for clause, names in zip(clauses, named):
+            if names:
+                subject = names
+            if subject == [target]:
+                out.append(clause)
+        return out
+
+    def classify(self, text: str, target: str) -> tuple[str, float]:
+        parts = self.segments(text, target)
+        if not parts:
+            return "neutral", 0.0
+        t = " , ".join(parts)               # keep clause boundaries for the negation window
         sp, sn = self._hits(t, self.SUPPORT)
         op, on = self._hits(t, self.OPPOSE)
-        s = sp + on + sum(text.count(e) for e in self.EMOJI_SUPPORT)      # "pas nul" leans support
-        o = op + sn + sum(text.count(e) for e in self.EMOJI_OPPOSE)       # "je ne voterai pas pour" opposes
+        s = sp + on + sum(t.count(e) for e in self.EMOJI_SUPPORT)         # "pas nul" leans support
+        o = op + sn + sum(t.count(e) for e in self.EMOJI_OPPOSE)          # "je ne voterai pas pour" opposes
         if s == o:
             return "neutral", 0.0
         label = "support" if s > o else "oppose"

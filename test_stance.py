@@ -136,7 +136,44 @@ def test_fetch_comments_disabled_vs_api_failures():
         run_ranker.get = original
 
 
+def test_split_debate_has_no_fallback_target():
+    # regression: an unnamed comment under an evenly split debate went to whichever candidate came first
+    for attr in ({"Dominique de Villepin": 0.5, "Jean-Luc Mélenchon": 0.5},
+                 {"Jean-Luc Mélenchon": 0.5, "Dominique de Villepin": 0.5}):
+        assert stance.targets("Bravo !", attr, R) == []
+    three = {"Marine Le Pen": 0.4, "Gabriel Attal": 0.4, "Bruno Retailleau": 0.2}
+    assert stance.targets("Bravo !", three, R) == []                  # tied leaders, below the share bar too
+    assert stance.targets("Bravo !", {"Marine Le Pen": 0.6, "Jean-Luc Mélenchon": 0.4}, R) == ["Marine Le Pen"]
+    assert stance.targets("Bravo !", {"Marine Le Pen": 0.45, "Gabriel Attal": 0.3, "Bruno Retailleau": 0.25}, R) == []
+
+
+def test_lexicon_scores_only_the_target_clauses():
+    # regression: "Bravo Villepin, Mélenchon est un menteur et un danger." was "oppose" for both
+    clf = stance.LexiconClassifier()
+    V, M = "Dominique de Villepin", "Jean-Luc Mélenchon"
+    for text in ("Bravo Villepin, Mélenchon est un menteur et un danger.",
+                 "Mélenchon est un menteur et un danger, bravo Villepin !",
+                 "Villepin brillant mais Mélenchon nul",
+                 "Bravo Villepin ! Mélenchon : quelle honte 🤡"):
+        assert clf.classify(text, V)[0] == "support", text      # the praise is never opposition to Villepin
+        assert clf.classify(text, M)[0] == "oppose", text
+    # a cue before any name, or in a clause naming both, counts for nobody
+    for text in ("Bravo, Villepin et Mélenchon débattent ce soir", "Honte : Villepin contre Mélenchon"):
+        assert clf.classify(text, V)[0] == "neutral" and clf.classify(text, M)[0] == "neutral", text
+    # a single named candidate still uses the whole comment
+    assert clf.classify("Bravo, enfin quelqu'un de sérieux : Villepin", V)[0] == "support"
+    # end to end: the mixed comment counts as support for Villepin and opposition for Mélenchon
+    video = {"id": "d", "snippet": {"title": "Débat : Villepin face à Mélenchon", "channelTitle": "LCI",
+             "publishedAt": "2026-11-21T10:00:00Z", "tags": [], "description": ""},
+             "statistics": {"viewCount": "1000", "likeCount": "0", "commentCount": "1"}}
+    res = stance.aggregate(stance.label_comments(
+        [video], [c(1, "d", "a1", "Bravo Villepin, Mélenchon est un menteur et un danger.")], clf, R))
+    assert (res[V]["support"], res[V]["oppose"]) == (1, 0) and (res[M]["support"], res[M]["oppose"]) == (0, 1)
+
+
 if __name__ == "__main__":
     test_targets(); test_lexicon(); test_aggregate_unique_authors(); test_labelling_roundtrip(); test_cli_and_dashboard()
     test_fetch_comments_disabled_vs_api_failures()
+    test_split_debate_has_no_fallback_target()
+    test_lexicon_scores_only_the_target_clauses()
     print("\nall stance tests passed")
