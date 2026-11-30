@@ -2,6 +2,29 @@
 
 A YouTube Data API v3 pilot for measuring attention to French presidential candidates across a fixed panel of news channels.
 
+## Quick start: one command
+
+```powershell
+python -m pip install numpy
+python pipeline.py --open
+```
+
+This collects the last 30 days from the channel panel, builds the poll comparison when `polls_2027.csv` has rows, ranks the candidates, writes the dashboard and opens it. Add `--stance` to also fetch comments and add the comment support ranking. Use `--no-collect` to re-rank the latest collection without calling the API.
+
+The API key comes from the `YOUTUBE_API_KEY` environment variable, or from a `.env` file next to `pipeline.py` containing `YOUTUBE_API_KEY=...`. The `.env` file is git-ignored. The pipeline never prompts, so it can run on a schedule.
+
+Each run writes `runs/YYYY-MM-DD_HHMM/` with `dashboard.html`, `summary.json`, `run.log` and the collected data, and copies the dashboard and summary to `runs/latest/`. Run folders older than 30 days are deleted (`--keep-days`), as the YouTube API terms require. A failed run exits with code 1, records the failed step in its `summary.json`, and leaves `runs/latest/` on the last good dashboard. A missing key or input exits with code 2.
+
+**Running it on a schedule.** On a Linux server, a crontab line for a daily 06:30 run:
+
+```
+30 6 * * * cd /srv/cs221-election-signals && /usr/bin/python3 pipeline.py >> runs/cron.log 2>&1
+```
+
+On Windows, Task Scheduler can run `python pipeline.py` with the repository as its start folder. `runs/latest/summary.json` holds the ranking, the poll comparison, truncated channels, the comment support rank (with `--stance`) and the run status: everything a daily or weekly email needs.
+
+Quota: a 30-day collection of the panel costs a few hundred units of the 10,000-unit daily default. `--stance` adds 1 unit per 100 comments, up to 3 pages per video by default.
+
 ## Run the pilot
 
 1. Enable YouTube Data API v3 in a Google Cloud project and create an API key.

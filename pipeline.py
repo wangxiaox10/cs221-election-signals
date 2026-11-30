@@ -1,0 +1,239 @@
+"""
+pipeline.py — run the whole analysis with one command and get a dashboard.
+
+    python pipeline.py --open                 # collect, rank, build the dashboard, open it
+    python pipeline.py --stance --open        # also fetch comments and add the support ranking
+    python pipeline.py --no-collect           # re-rank the latest collection without calling the API
+
+Steps
+  1. collect   videos from the channel panel (run_ranker.py), needs YOUTUBE_API_KEY
+  2. polls     build polls.json from polls_2027.csv when it has rows (polls.py); skipped otherwise
+  3. stance    optional: fetch comments and classify them (stance.py), needs YOUTUBE_API_KEY
+  4. rank      rank candidates, compare with polls, write the dashboard and summary.json
+
+Each run writes a dated folder, runs/YYYY-MM-DD_HHMM/, with dashboard.html, summary.json, run.log
+and the collected data, and copies the dashboard and summary to runs/latest/. Run folders older
+than --keep-days (default 30) are deleted, because the YouTube API terms require collected data to
+be refreshed or deleted after 30 days.
+
+The API key is read from the YOUTUBE_API_KEY environment variable, or from a .env file next to this
+script (a line YOUTUBE_API_KEY=...). It is never prompted for, so the pipeline can run unattended
+on a schedule. Exit codes: 0 success, 1 a step failed, 2 configuration error.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import webbrowser
+from datetime import datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+STAMP_FORMAT = "%Y-%m-%d_%H%M"
+
+
+def load_env_file(path: Path) -> dict[str, str]:
+    """KEY=VALUE lines; blank lines and # comments ignored; optional surrounding quotes stripped."""
+    values = {}
+    if not path.is_file():
+        return values
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def csv_has_rows(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    lines = [l for l in path.read_text(encoding="utf-8-sig").splitlines() if l.strip()]
+    return len(lines) > 1
+
+
+def prune_runs(runs_dir: Path, keep_days: int, now: datetime, log) -> list[str]:
+    """Delete dated run folders older than keep_days. Folders not named like a run are left alone."""
+    removed = []
+    if keep_days <= 0 or not runs_dir.is_dir():
+        return removed
+    limit = now - timedelta(days=keep_days)
+    for d in sorted(runs_dir.iterdir()):
+        try:
+            stamp = datetime.strptime(d.name, STAMP_FORMAT)
+        except ValueError:
+            continue
+        if d.is_dir() and stamp < limit:
+            shutil.rmtree(d)
+            removed.append(d.name)
+    if removed:
+        log(f"removed {len(removed)} run folder(s) older than {keep_days} days: {', '.join(removed)}")
+    return removed
+
+
+class Runner:
+    def __init__(self, log_path: Path, env: dict[str, str]):
+        self.log_file = open(log_path, "a", encoding="utf-8")
+        self.env = env
+        self.steps: list[dict] = []
+
+    def log(self, message: str):
+        line = f"[{datetime.now().strftime('%H:%M:%S')}] {message}"
+        print(line, flush=True)
+        self.log_file.write(line + "\n")
+        self.log_file.flush()
+
+    def step(self, name: str, args: list[str]) -> bool:
+        """Run one script of the repo with this Python; stream its output to the console and run.log."""
+        self.log(f"── {name}: python {' '.join(args)}")
+        start = time.time()
+        proc = subprocess.Popen([sys.executable, *args], cwd=ROOT, env=self.env, text=True, encoding="utf-8",
+                                errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for line in proc.stdout:
+            print("   " + line.rstrip("\n"), flush=True)
+            self.log_file.write("   " + line)
+        code = proc.wait()
+        elapsed = round(time.time() - start, 1)
+        self.steps.append({"step": name, "ok": code == 0, "exit_code": code, "seconds": elapsed})
+        self.log(f"   {name} {'done' if code == 0 else f'FAILED (exit {code})'} in {elapsed}s")
+        return code == 0
+
+    def skip(self, name: str, reason: str):
+        self.steps.append({"step": name, "ok": True, "skipped": reason})
+        self.log(f"── {name}: skipped ({reason})")
+
+
+def latest_collection(runs_dir: Path, current: Path) -> Path | None:
+    """videos.json of the most recent earlier run, else the repository's videos.json."""
+    for d in sorted((d for d in runs_dir.iterdir() if d.is_dir() and d != current), reverse=True):
+        if (d / "videos.json").is_file():
+            return d / "videos.json"
+    fallback = ROOT / "videos.json"
+    return fallback if fallback.is_file() else None
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Run the YouTube election analysis end to end and build the dashboard.")
+    ap.add_argument("--days", type=int, default=30, help="collection window in days (default 30)")
+    ap.add_argument("--no-collect", action="store_true",
+                    help="don't call the API; re-rank the most recent collection (or the repo's videos.json)")
+    ap.add_argument("--videos", type=Path, help="use this videos.json instead of collecting")
+    ap.add_argument("--polls", type=Path, help="use this polls.json instead of building one from polls_2027.csv")
+    ap.add_argument("--poll-weeks", type=int, default=4, help="poll lookback in weeks for polls_2027.csv (default 4)")
+    ap.add_argument("--stance", action="store_true", help="also fetch comments and add the comment support ranking")
+    ap.add_argument("--comment-pages", type=int, default=3, help="comment pages per video, 100 comments each (default 3)")
+    ap.add_argument("--runs-dir", type=Path, default=ROOT / "runs", help="where run folders go (default runs/)")
+    ap.add_argument("--keep-days", type=int, default=30,
+                    help="delete run folders older than this many days, 0 to keep all (default 30)")
+    ap.add_argument("--open", action="store_true", help="open the dashboard in the browser when done")
+    args = ap.parse_args(argv)
+
+    env = dict(os.environ)
+    env_file = load_env_file(ROOT / ".env")
+    if "YOUTUBE_API_KEY" not in env and env_file.get("YOUTUBE_API_KEY"):
+        env["YOUTUBE_API_KEY"] = env_file["YOUTUBE_API_KEY"]
+    env["PYTHONIOENCODING"] = "utf-8"
+    collect = not (args.no_collect or args.videos)
+    if (collect or args.stance) and not env.get("YOUTUBE_API_KEY"):
+        print("YOUTUBE_API_KEY is not set. Set it in the environment or in a .env file next to pipeline.py\n"
+              "(YOUTUBE_API_KEY=...), or run with --no-collect to re-rank existing data.", file=sys.stderr)
+        return 2
+    if args.videos and not args.videos.is_file():
+        print(f"{args.videos} not found", file=sys.stderr)
+        return 2
+    if args.polls and not args.polls.is_file():
+        print(f"{args.polls} not found", file=sys.stderr)
+        return 2
+
+    now = datetime.now()
+    args.runs_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = args.runs_dir / now.strftime(STAMP_FORMAT)
+    if run_dir.exists():                       # two runs in the same minute: add seconds
+        run_dir = args.runs_dir / (now.strftime(STAMP_FORMAT) + now.strftime("%S"))
+    run_dir.mkdir()
+    r = Runner(run_dir / "run.log", env)
+    r.log(f"run folder: {run_dir}")
+    started = time.time()
+    ok = True
+
+    # 1. videos
+    videos = run_dir / "videos.json"
+    if collect:
+        ok = r.step("collect", ["run_ranker.py", "--days", str(args.days), "--save", str(videos)])
+    else:
+        source = args.videos or latest_collection(args.runs_dir, run_dir)
+        if source is None:
+            r.log("no collection to re-rank: run once without --no-collect")
+            ok = False
+        else:
+            shutil.copy2(source, videos)
+            r.skip("collect", f"using {source}")
+
+    # 2. polls
+    polls = None
+    if ok:
+        if args.polls:
+            polls = run_dir / "polls.json"
+            shutil.copy2(args.polls, polls)
+            r.skip("polls", f"using {args.polls}")
+        elif csv_has_rows(ROOT / "polls_2027.csv"):
+            polls = run_dir / "polls.json"
+            if not r.step("polls", ["polls.py", "--csv", "polls_2027.csv", "--round", "1",
+                                    "--window-weeks", str(args.poll_weeks), "--out", str(polls)]):
+                r.log("   continuing without the poll comparison")
+                polls = None
+        else:
+            r.skip("polls", "polls_2027.csv has no rows yet")
+
+    # 3. stance
+    stance = None
+    if ok and args.stance:
+        comments, stance = run_dir / "comments.json", run_dir / "stance.json"
+        ok = (r.step("comments", ["stance.py", "fetch", "--videos", str(videos), "--out", str(comments),
+                                  "--max-pages", str(args.comment_pages)])
+              and r.step("stance", ["stance.py", "classify", "--videos", str(videos), "--comments", str(comments),
+                                    "--out", str(stance)]))
+
+    # 4. rank + dashboard
+    dashboard, summary_path = run_dir / "dashboard.html", run_dir / "summary.json"
+    if ok:
+        rank_args = ["run_ranker.py", "--load", str(videos), "--days", str(args.days),
+                     "--html", str(dashboard), "--summary", str(summary_path)]
+        if polls:
+            rank_args += ["--polls", str(polls)]
+        if stance:
+            rank_args += ["--stance", str(stance)]
+        ok = r.step("rank", rank_args)
+
+    # run record: the step list goes into summary.json so a mailer can report failures too
+    summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
+    summary["run"] = {"status": "ok" if ok else "failed", "folder": run_dir.name,
+                      "started_at": now.isoformat(timespec="seconds"),
+                      "seconds": round(time.time() - started, 1), "steps": r.steps,
+                      "collected": collect, "polls": bool(polls), "stance": bool(stance)}
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if ok:
+        latest = args.runs_dir / "latest"
+        latest.mkdir(exist_ok=True)
+        for f in (dashboard, summary_path):
+            shutil.copy2(f, latest / f.name)
+        prune_runs(args.runs_dir, args.keep_days, now, r.log)
+        r.log(f"dashboard: {dashboard}")
+        r.log(f"latest:    {latest / 'dashboard.html'}")
+        if args.open:
+            webbrowser.open(dashboard.resolve().as_uri())
+    else:
+        r.log(f"run FAILED, see {run_dir / 'run.log'}")
+    r.log_file.close()
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

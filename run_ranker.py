@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 
 from candidate_ranker import CandidateRanker, calibrate, normalize, print_report
 
-API = "https://www.googleapis.com/youtube/v3/"
+API = os.environ.get("YOUTUBE_API_BASE", "https://www.googleapis.com/youtube/v3/")   # override for tests
 ALLOWED_COUNTRIES = {"FR"}   # channels that declare another country are skipped
 # channels known to be wrong matches, dropped from saved data too
 EXCLUDED_CHANNEL_IDS = {"UCciBAhIME9MQEmGbBPnh44g"}   # "CNEWS匯流新聞網" (Taiwan), fetched via @CNEWS
@@ -152,7 +152,7 @@ def _at_least_one(value: str) -> int:
     return n
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--per-channel", type=int, default=3000,
@@ -162,7 +162,8 @@ def main():
     ap.add_argument("--stance", help="stance.json from stance.py, shown on the dashboard")
     ap.add_argument("--stance-min-expressed", type=_at_least_one, default=30, metavar="N",
                     help="commenters taking a side needed for a comment support rank (default 30)")
-    args = ap.parse_args()
+    ap.add_argument("--summary", help="write a JSON summary (ranking, poll comparison, coverage) to this path")
+    args = ap.parse_args(argv)
 
     capped = set()
     if args.load:
@@ -219,6 +220,22 @@ def main():
         with open(args.html, "w", encoding="utf-8") as f:
             f.write(build_dashboard(rows, ranking, calib, meta))
         print(f"\ndashboard written to {args.html}")
+
+    if args.summary:
+        summary = {
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "window_days": args.days, "videos_fetched": len(videos), "videos_attributed": len(rows),
+            "ranking": [{"rank": i, "candidate": r["candidate"], "share": round(100 * r["share"], 2),
+                         "ci90": [round(100 * x, 2) for x in r["ci90"]], "p_top1": round(r["p_top1"], 3),
+                         "videos": r["n_videos"]} for i, r in enumerate(ranking, 1)],
+            "poll_comparison": calib and {k: calib[k] for k in ("alpha", "mae_points", "loo_mae_points",
+                                                                "spearman", "kendall_tau", "baselines_mae", "table")},
+            "truncated_channels": [c["channel"] for c in short],
+        }
+        if args.stance and args.html:
+            summary["comment_support_rank"] = meta["stance_rank"]
+        with open(args.summary, "w", encoding="utf-8") as f:
+            json.dump(summary, f, ensure_ascii=False, indent=2)
 
 
 if __name__ == "__main__":
