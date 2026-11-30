@@ -69,6 +69,24 @@ python test_polls.py
 
 `polls_2022.json` is the reference for the final week before the 10 April 2022 first round (10 institutes).
 
+## Backtest on the 2022 first round
+
+`backtest_2022.py` checks whether YouTube signals add anything to polls, using the official results of 10 April 2022 as ground truth.
+
+```powershell
+python backtest_2022.py collect --out backtest_2022_videos.json      # needs YOUTUBE_API_KEY
+python backtest_2022.py evaluate --load backtest_2022_videos.json --polls polls_2022.json
+python test_backtest.py
+```
+
+- **Time-correct reach.** The API only returns today's view and like counts, which include four years of later traffic. The backtest uses the number of top-level comments posted before the vote (cutoff: Saturday 9 April 2022, 00:00 Paris time) as each video's reach, ranks with `now` set to the cutoff, and switches off the likes-based engagement boost.
+- **Collection.** Walks each channel's uploads back to the window (11 March to 8 April 2022) at 1 quota unit per 50 uploads. Comments are fetched only for videos that name a 2022 candidate (1 unit per 100 comments, capped per video; counts that hit the cap are reported as lower bounds). Busy channels need many upload pages to reach 2022. The output reports the API calls used.
+- **Fixed field and window.** The compared candidates are those in both the polls and the official result, chosen before looking at YouTube. A candidate no video mentions keeps zero YouTube attention and stays in every comparison. `evaluate` ignores videos published outside [11 March 2022, cutoff) and reports how many.
+- **Insufficient data is reported, not scored.** If no pre-election comments were captured on any in-window video about a candidate (for example, because the comment page cap ran out before reaching 2022), `evaluate` reports only the poll and equal-shares baselines and marks the YouTube and blend figures unavailable (`n/a` on screen, `null` in `--json`).
+- **API failures aren't zeros.** Only the API reason `commentsDisabled` counts as a complete zero. Quota, permission and other errors stop the collection, so a failure can't pass for an empty comment section.
+- **No peeking at the result.** The exponent that maps YouTube scores to shares is fitted on the final polls, which were known before the vote. The comparison against the result reports mean absolute error for polls, YouTube, a 50/50 blend and equal shares, rank correlation, and whether YouTube's deviation from the polls points the same way as the polls' actual error. In 2022, polls under-estimated Mélenchon by about 4.5 points.
+- **Data.** Collected YouTube data is git-ignored: the API terms require it to be refreshed or deleted after 30 days.
+
 ## Interface prototype
 
 Open `CS221-Election-Signals-Prototype.html` in a browser to see the 2022 comparison workflow. The prototype labels simulated social-media counts and cites its official vote totals.
