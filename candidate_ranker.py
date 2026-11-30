@@ -246,7 +246,7 @@ class CandidateRanker:
         total = sum(base.values())
         out = []
         for j, n in enumerate(names):
-            out.append(dict(candidate=n, score=base[n], share=base[n] / total,
+            out.append(dict(candidate=n, score=base[n], share=base[n] / total if total > 0 else 0.0,
                             ci90=(float(np.percentile(boot[:, j], 5)), float(np.percentile(boot[:, j], 95))),
                             p_top1=float((ranks[:, j] == 1).mean()),
                             median_rank=int(np.median(ranks[:, j])),

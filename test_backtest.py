@@ -154,8 +154,50 @@ def test_comments_disabled_vs_api_failures():
         run_ranker.get = original
 
 
+def test_zero_precutoff_comments_is_insufficient_data():
+    # regression: with in-window candidate videos but zero pre-cutoff comments (e.g. the page budget ran
+    # out before reaching 2022), the evaluator divided by zero and reported YouTube shares totalling 0 %
+    # and a blend totalling ~50 %, with MAEs for both
+    import io, os, tempfile, warnings
+    from contextlib import redirect_stdout
+    polls = run_ranker.load_polls("polls_2022.json")
+    full = bt.evaluate(_fixture(), polls, n_bootstrap=20)
+    vids = _fixture()
+    for v in vids:
+        v["statistics"][bt.REACH_FIELD] = 0
+        v["statistics"]["preCutoffComplete"] = False
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                       # no divide-by-zero RuntimeWarning
+        ev = bt.evaluate(vids, polls, n_bootstrap=20)
+    assert ev["youtube_status"] == "insufficient_data" and "page cap" in ev["youtube_note"]
+    assert ev["mae"]["youtube"] is None and ev["mae"]["blend"] is None
+    assert ev["rank_corr_with_result"]["youtube"] is None and ev["youtube_points_at_poll_error"] is None
+    assert ev["alpha_fitted_on_polls"] is None
+    assert all(r["youtube"] is None and r["blend"] is None for r in ev["table"])
+    # the poll baseline is still reported, identical to a run with data
+    assert ev["mae"]["polls"] == full["mae"]["polls"] and ev["mae"]["uniform"] == full["mae"]["uniform"]
+    assert [(r["candidate"], r["result"], r["polls"]) for r in ev["table"]] == \
+           [(r["candidate"], r["result"], r["polls"]) for r in full["table"]]
+    assert ev["n_videos"] == len(vids) and ev["incomplete_comment_counts"] == len(vids)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        bt.print_evaluation(ev)
+    assert "INSUFFICIENT YOUTUBE DATA" in out.getvalue() and "youtube n/a" in out.getvalue()
+    # CLI writes valid JSON with nulls, not NaN
+    d = tempfile.mkdtemp()
+    data, res = os.path.join(d, "v.json"), os.path.join(d, "ev.json")
+    json.dump({"videos": vids}, open(data, "w", encoding="utf-8"))
+    with redirect_stdout(io.StringIO()):
+        bt.main(["evaluate", "--load", data, "--polls", "polls_2022.json", "--json", res])
+    written = json.load(open(res, encoding="utf-8"), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+    assert written["youtube_status"] == "insufficient_data" and written["mae"]["blend"] is None
+    # some comments on some videos is enough: the forecast is produced
+    vids[0]["statistics"][bt.REACH_FIELD] = 3
+    assert bt.evaluate(vids, polls, n_bootstrap=20)["youtube_status"] == "ok"
+
+
 if __name__ == "__main__":
     test_candidates_cover_the_field(); test_uses_precutoff_comments_not_views()
     test_count_comments_before(); test_cli_evaluate()
     test_field_is_fixed_when_a_candidate_has_no_videos(); test_evaluate_enforces_publication_window()
-    test_comments_disabled_vs_api_failures(); print("\nall backtest tests passed")
+    test_comments_disabled_vs_api_failures(); test_zero_precutoff_comments_is_insufficient_data(); print("\nall backtest tests passed")

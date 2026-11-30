@@ -214,14 +214,41 @@ def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, fl
     if not kept:
         raise ValueError(f"no video published in [{start.isoformat()}, {cutoff.isoformat()})")
     ranker = CandidateRanker(CANDIDATES_2022, backtest_config(n_bootstrap=n_bootstrap))
-    rows = ranker.video_table(kept, now=cutoff)
-    ranking = {r["candidate"]: r for r in ranker.rank(kept, now=cutoff, rows=rows)}
-    scores = np.array([ranking[n]["score"] if n in ranking else 0.0 for n in names])
 
     def renorm(d):
         s = sum(d[n] for n in names)
         return {n: d[n] / s * 100 for n in names}
     truth, poll = renorm(official), renorm(polls)
+    uniform = {n: 100 / len(names) for n in names}
+
+    # Usable attention = pre-cutoff comments on in-window videos about a candidate. With none (e.g.
+    # the comment page budget ran out before reaching 2022), there is no YouTube forecast to score.
+    about = [v for v in kept if ranker.attribution(v["snippet"])]
+    usable = sum(float(v.get("statistics", {}).get(REACH_FIELD) or 0) for v in about)
+    incomplete = sum(1 for v in kept if v.get("statistics", {}).get("preCutoffComplete") is False)
+    rows = ranker.video_table(kept, now=cutoff) if usable > 0 else []
+    ranking = {r["candidate"]: r for r in ranker.rank(kept, now=cutoff, rows=rows)} if rows else {}
+    scores = np.array([ranking[n]["score"] if n in ranking else 0.0 for n in names])
+    if usable <= 0 or scores.sum() <= 0:
+        reason = (f"no pre-cutoff comments on the {len(about)} in-window videos about candidates"
+                  + (f" ({incomplete} comment counts hit the page cap before reaching the cutoff)" if incomplete else ""))
+        return {
+            "youtube_status": "insufficient_data", "youtube_note": reason,
+            "alpha_fitted_on_polls": None,
+            "mae": {"polls": _mae(poll, truth, names), "youtube": None, "blend": None,
+                    "uniform": _mae(uniform, truth, names)},
+            "rank_corr_with_result": {"polls": _spearman([poll[n] for n in names], [truth[n] for n in names]),
+                                      "youtube": None},
+            "youtube_points_at_poll_error": None,
+            "table": [{"candidate": n, "result": round(truth[n], 2), "polls": round(poll[n], 2),
+                       "youtube": None, "blend": None,
+                       "videos": sum(1 for v in about if n in ranker.attribution(v["snippet"]))}
+                      for n in sorted(names, key=lambda n: -truth[n])],
+            "n_videos": len(about), "dropped_outside_window": len(videos) - len(kept),
+            "candidates_without_videos": [n for n in names
+                                          if not any(n in ranker.attribution(v["snippet"]) for v in about)],
+            "incomplete_comment_counts": incomplete,
+        }
     # exponent fitted on the polls (known before the vote), never on the result
     alpha = fit_alpha(scores, np.array([poll[n] for n in names]))
     yt = dict(zip(names, _shares(scores, alpha) * 100))
@@ -230,10 +257,10 @@ def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, fl
         return {n: d[n] / s * 100 for n in names}
     truth, poll = renorm(official), renorm(polls)
     blend = {n: (poll[n] + yt[n]) / 2 for n in names}
-    uniform = {n: 100 / len(names) for n in names}
     poll_err = [truth[n] - poll[n] for n in names]
     yt_dev = [yt[n] - poll[n] for n in names]
     return {
+        "youtube_status": "ok", "youtube_note": "",
         "alpha_fitted_on_polls": alpha,
         "mae": {"polls": _mae(poll, truth, names), "youtube": _mae(yt, truth, names),
                 "blend": _mae(blend, truth, names), "uniform": _mae(uniform, truth, names)},
@@ -248,28 +275,40 @@ def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, fl
         "n_videos": len(rows),
         "dropped_outside_window": len(videos) - len(kept),
         "candidates_without_videos": [n for n in names if n not in ranking],
-        "incomplete_comment_counts": sum(1 for v in kept if v.get("statistics", {}).get("preCutoffComplete") is False),
+        "incomplete_comment_counts": incomplete,
     }
 
 
 def print_evaluation(ev: dict):
-    print(f"{ev['n_videos']} videos about candidates; exponent fitted on polls: {ev['alpha_fitted_on_polls']:.2f}")
+    ok = ev.get("youtube_status", "ok") == "ok"
+    if ok:
+        print(f"{ev['n_videos']} videos about candidates; exponent fitted on polls: {ev['alpha_fitted_on_polls']:.2f}")
+    else:
+        print(f"INSUFFICIENT YOUTUBE DATA: {ev['youtube_note']}.")
+        print("YouTube and blended forecasts are unavailable; only the poll baseline is reported.")
     if ev["dropped_outside_window"]:
         print(f"  ({ev['dropped_outside_window']} videos published outside the campaign window were ignored)")
-    if ev["candidates_without_videos"]:
+    if ok and ev["candidates_without_videos"]:
         print(f"  (no video about {', '.join(ev['candidates_without_videos'])}: zero YouTube attention)")
-    if ev["incomplete_comment_counts"]:
+    if ok and ev["incomplete_comment_counts"]:
         print(f"  ({ev['incomplete_comment_counts']} videos hit the comment page cap: their counts are lower bounds)")
+
+    def cell(v, w):
+        return f"{'n/a':>{w}}" if v is None else f"{v:{w}.2f}"
     print(f"\n{'candidate':<24} {'result':>7} {'polls':>7} {'youtube':>8} {'blend':>7} {'videos':>7}")
     for r in ev["table"]:
-        print(f"{r['candidate']:<24} {r['result']:7.2f} {r['polls']:7.2f} {r['youtube']:8.2f} {r['blend']:7.2f} {r['videos']:7}")
-    m = ev["mae"]
-    print(f"\nmean absolute error (points): polls {m['polls']:.2f} · youtube {m['youtube']:.2f} · "
-          f"blend {m['blend']:.2f} · uniform {m['uniform']:.2f}")
-    rc = ev["rank_corr_with_result"]
-    print(f"rank correlation with result: polls {rc['polls']:.2f} · youtube {rc['youtube']:.2f}")
-    print(f"does YouTube point at the poll error? spearman {ev['youtube_points_at_poll_error']:.2f} "
-          f"(> 0 means yes; with ~12 candidates, treat |ρ| < 0.5 as noise)")
+        print(f"{r['candidate']:<24} {r['result']:7.2f} {r['polls']:7.2f} {cell(r['youtube'], 8)} {cell(r['blend'], 7)} {r['videos']:7}")
+    m, rc = ev["mae"], ev["rank_corr_with_result"]
+    if ok:
+        print(f"\nmean absolute error (points): polls {m['polls']:.2f} · youtube {m['youtube']:.2f} · "
+              f"blend {m['blend']:.2f} · uniform {m['uniform']:.2f}")
+        print(f"rank correlation with result: polls {rc['polls']:.2f} · youtube {rc['youtube']:.2f}")
+        print(f"does YouTube point at the poll error? spearman {ev['youtube_points_at_poll_error']:.2f} "
+              f"(> 0 means yes; with ~12 candidates, treat |ρ| < 0.5 as noise)")
+    else:
+        print(f"\nmean absolute error (points): polls {m['polls']:.2f} · uniform {m['uniform']:.2f} "
+              f"· youtube n/a · blend n/a")
+        print(f"rank correlation with result: polls {rc['polls']:.2f} · youtube n/a")
 
 
 def main(argv=None):
