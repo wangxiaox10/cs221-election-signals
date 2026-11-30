@@ -82,5 +82,47 @@ def test_load_polls_and_dashboard(tmp=None):
     assert html.startswith("<!DOCTYPE html>") and "<\\/script>" in html and "Marine Le Pen" in html
 
 
+def _pages(*pages):
+    """Mock playlistItems pages: each page is a list of (video_id, days_ago); all but the last get a token."""
+    out = []
+    for i, items in enumerate(pages):
+        page = {"items": [{"contentDetails": {"videoId": v, "videoPublishedAt":
+                           (NOW - timedelta(days=d)).isoformat().replace("+00:00", "Z")}} for v, d in items]}
+        if i < len(pages) - 1:
+            page["nextPageToken"] = f"p{i + 1}"
+        out.append(page)
+    return out
+
+
+def _walk(pages, limit, since_days=30):
+    import run_ranker
+    it, calls = iter(pages), []
+    original = run_ranker.get
+    run_ranker.get = lambda endpoint, **params: (calls.append(params.get("pageToken")), next(it))[1]
+    try:
+        ids, complete = run_ranker.video_ids_since("PL", NOW - timedelta(days=since_days), limit)
+    finally:
+        run_ranker.get = original
+    return ids, complete, len(calls)
+
+
+def test_video_ids_since_cap():
+    # overflowing final page: 4 in-window videos, limit 3 -> capped and incomplete
+    assert _walk(_pages([("a", 1), ("b", 2), ("c", 3), ("d", 4)]), 3)[:2] == (["a", "b", "c"], False)
+    # overflow on a later page
+    assert _walk(_pages([("a", 1), ("b", 2)], [("c", 3), ("d", 4)]), 3)[:2] == (["a", "b", "c"], False)
+    # exact fit, playlist ends
+    assert _walk(_pages([("a", 1), ("b", 2), ("c", 3)]), 3)[:2] == (["a", "b", "c"], True)
+    # exact fit, next item on the same page is outside the window
+    assert _walk(_pages([("a", 1), ("b", 2), ("c", 3), ("old", 40)]), 3)[:2] == (["a", "b", "c"], True)
+    # exact fit at a page boundary: one extra page confirms the window ends
+    ids, complete, calls = _walk(_pages([("a", 1), ("b", 2), ("c", 3)], [("old", 40)]), 3)
+    assert (ids, complete, calls) == (["a", "b", "c"], True, 2)
+    # exact fit at a page boundary, but more in-window videos follow
+    assert _walk(_pages([("a", 1), ("b", 2), ("c", 3)], [("d", 4)]), 3)[:2] == (["a", "b", "c"], False)
+    # under the cap
+    assert _walk(_pages([("a", 1), ("old", 40)]), 3)[:2] == (["a"], True)
+
+
 if __name__ == "__main__":
-    test_matching(); test_split_attention(); test_title_decides_attribution(); test_dedup_and_ranking(); test_load_polls_and_dashboard(); print("\nall tests passed")
+    test_matching(); test_split_attention(); test_title_decides_attribution(); test_dedup_and_ranking(); test_load_polls_and_dashboard(); test_video_ids_since_cap(); print("\nall tests passed")
