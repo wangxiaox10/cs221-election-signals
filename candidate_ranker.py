@@ -9,7 +9,8 @@ Input: a list of video dicts in YouTube Data API v3 shape (videos.list with part
 Pipeline
   1. Normalise text (lowercase, strip accents) and match candidates with word-boundary
      patterns, negative patterns (e.g. "jean-marie le pen") and proxy aliases (e.g. Bardella → Le Pen).
-  2. Weight where the mention appears (title > tags > description head).
+  2. The title decides who a video is about; the description head counts only when the title names
+     no candidate; tags are off by default (SEO-stuffed); proxies only count in titles.
   3. Split each video's attention among the candidates it mentions (debates don't count 8x).
   4. Video attention = log reach × channel-relative over-performance × engagement quality,
      with age correction (young videos haven't finished accumulating views).
@@ -60,12 +61,14 @@ class Candidate:
         self._neg = [_pattern(a) for a in self.negative]
         self._prox = [(_pattern(a), w) for a, w in self.proxies.items()]
 
-    def match(self, text: str) -> float:
+    def match(self, text: str, proxies: bool = True) -> float:
         """Return match strength in [0, 1] for already-normalised text."""
         for p in self._neg:
             text = p.sub(" ", text)
         if any(p.search(text) for p in self._pos):
             return 1.0
+        if not proxies:
+            return 0.0
         return max((w for p, w in self._prox if p.search(text)), default=0.0)
 
 
@@ -93,7 +96,8 @@ DEFAULT_CANDIDATES = [
 
 @dataclass
 class RankerConfig:
-    field_weights: dict = field(default_factory=lambda: {"title": 3.0, "tags": 1.5, "description": 1.0})
+    field_weights: dict = field(default_factory=lambda: {"title": 3.0, "tags": 0.0, "description": 1.0})
+    # tags default to 0: news channels stuff them for SEO (a sports clip tagged "jean luc melenchon")
     description_chars: int = 600       # only the head: channel boilerplate / link lists live below
     half_life_days: float = 14.0       # recency decay
     view_saturation_days: float = 3.0  # tau in views_final ≈ views / (1 - exp(-age/tau))
@@ -105,6 +109,7 @@ class RankerConfig:
     engagement_clip: tuple = (0.5, 2.0)
     channel_damping: float = 0.75      # channel weight = n_videos ** -damping (1.0 = every channel equal total)
     split_attention: bool = True       # share a multi-candidate video's attention
+    description_only_share: float = 0.3  # attention passed on when only the description names a candidate
     dedup_window_days: float = 3.0
     n_bootstrap: int = 500
     seed: int = 0
@@ -136,18 +141,34 @@ class CandidateRanker:
             "tags": normalize(" | ".join(snippet.get("tags", []) or [])),
             "description": normalize((snippet.get("description", "") or "")[: self.cfg.description_chars]),
         }
-        raw = {}
+        # The title says who a video is about. Descriptions often name other politicians in passing
+        # (recaps, guest lists, related links), so they only count when the title names no candidate,
+        # and party/proxy names (Bardella, LFI...) only count in the title and tags.
+        strength, raw = {}, {}
         for c in self.candidates:
-            s = sum(fw[f] * c.match(t) for f, t in fields.items())
+            m = c.match(fields["title"])
+            s = fw["title"] * m
+            if fw["tags"]:
+                mt = c.match(fields["tags"])
+                m, s = max(m, mt), s + fw["tags"] * mt
             if s > 0:
-                raw[c.name] = s
+                strength[c.name], raw[c.name] = m, s
+        factor = 1.0
+        if not raw:
+            for c in self.candidates:
+                m = c.match(fields["description"], proxies=False)
+                if m > 0:
+                    strength[c.name], raw[c.name] = m, fw["description"] * m
+            factor = self.cfg.description_only_share
         if not raw:
             return {}
+        # A video gives away at most its strongest match's strength: a title naming only "Bardella"
+        # (proxy 0.5) passes half its attention to Le Pen, not all of it.
+        total = max(strength.values()) * factor
         if self.cfg.split_attention:
-            total = sum(raw.values())
-            return {k: v / total for k, v in raw.items()}
-        top = max(raw.values())
-        return {k: v / top for k, v in raw.items()}
+            norm = sum(raw.values())
+            return {k: total * v / norm for k, v in raw.items()}
+        return {k: strength[k] * factor for k in raw}
 
     # ---- step 6
     def dedup(self, videos: list[dict]) -> list[dict]:
@@ -178,7 +199,9 @@ class CandidateRanker:
             mature = views / (1 - math.exp(-age / cfg.view_saturation_days))
             eng = (_num(st, "likeCount") + 2 * _num(st, "commentCount")) / max(views, 1.0)
             rows.append(dict(id=v.get("id"), channel=v["snippet"].get("channelTitle", "?"), attr=attr,
-                             age=age, log_reach=math.log1p(mature), eng=eng))
+                             age=age, log_reach=math.log1p(mature), eng=eng,
+                             title=v["snippet"].get("title", ""), views=views,
+                             published=v["snippet"]["publishedAt"]))
 
         # channel baselines (robust: medians)
         by_ch = defaultdict(list)
@@ -193,6 +216,7 @@ class CandidateRanker:
                 engq = np.clip(r["eng"] / med_eng, *cfg.engagement_clip) ** cfg.engagement_gamma
                 recency = 0.5 ** (r["age"] / cfg.half_life_days)
                 reach = math.expm1(r["log_reach"]) ** cfg.reach_exponent
+                r["recency"] = recency
                 r["weight"] = reach * outperf * engq * recency * ch_w
         return rows
 
@@ -204,8 +228,8 @@ class CandidateRanker:
                 s[name] += a * r["weight"]
         return dict(s)
 
-    def rank(self, videos: list[dict], now: datetime | None = None) -> list[dict]:
-        rows = self.video_table(videos, now)
+    def rank(self, videos: list[dict], now: datetime | None = None, rows: list[dict] | None = None) -> list[dict]:
+        rows = rows if rows is not None else self.video_table(videos, now)
         if not rows:
             return []
         base = self.scores(rows)

@@ -50,6 +50,37 @@ def test_dedup_and_ranking():
     assert 0.2 <= cal["alpha"] <= 3.0
     print_report(ranking, cal)
 
+def test_title_decides_attribution():
+    r = CandidateRanker()
+    # description names someone else in passing: ignored because the title names a candidate
+    a = r.attribution({"title": "Bruno Retailleau face à ses dossiers",
+                       "description": "Avec David Lisnard et Gabriel Attal en plateau"})
+    assert list(a) == ["Bruno Retailleau"]
+    # SEO tags don't attribute candidates by default
+    assert r.attribution({"title": "48h à l'INSEP", "tags": ["jean luc mélenchon"]}) == {}
+    # no candidate in the title: the description head is used, proxies are not
+    assert list(r.attribution({"title": "Le grand débat", "description": "Avec Marine Tondelier"})) == ["Marine Tondelier"]
+    assert r.attribution({"title": "Le grand débat", "description": "Le RN et LFI s'opposent"}) == {}
+
+
+def test_load_polls_and_dashboard(tmp=None):
+    import json, os, tempfile
+    from run_ranker import load_polls, coverage
+    from dashboard import build_dashboard
+    d = tempfile.mkdtemp()
+    zero = os.path.join(d, "zero.json"); json.dump({"Marine Le Pen": 0, "_source": "x"}, open(zero, "w"))
+    assert load_polls(zero) is None
+    full = os.path.join(d, "full.json"); json.dump({"_source": "x", "Marine Le Pen": 30, "Gabriel Attal": 10}, open(full, "w"))
+    assert load_polls(full) == {"Marine Le Pen": 30.0, "Gabriel Attal": 10.0}
+    vids = [vid(i, t, ch, days, views, views // 50, views // 200) for i, (t, ch, days, views) in enumerate([
+        ("Marine Le Pen en meeting", "franceinfo", 1, 300_000), ("Mélenchon au Bourget", "BFMTV", 9, 200_000),
+        ("Attal face aux jeunes", "LCI", 15, 100_000), ("Retailleau : la sécurité", "franceinfo", 3, 50_000)])]
+    r = CandidateRanker(config=RankerConfig(n_bootstrap=50))
+    rows = r.video_table(vids, now=NOW)
+    ranking = r.rank(vids, now=NOW, rows=rows)
+    html = build_dashboard(rows, ranking, None, {"coverage": coverage(vids, 30), "title": "t</script>"})
+    assert html.startswith("<!DOCTYPE html>") and "<\\/script>" in html and "Marine Le Pen" in html
+
 
 if __name__ == "__main__":
-    test_matching(); test_split_attention(); test_dedup_and_ranking(); print("\nall tests passed")
+    test_matching(); test_split_attention(); test_title_decides_attribution(); test_dedup_and_ranking(); test_load_polls_and_dashboard(); print("\nall tests passed")
