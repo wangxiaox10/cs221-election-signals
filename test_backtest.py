@@ -1,7 +1,7 @@
 """Tests for backtest_2022.py on a synthetic fixture (made-up videos; the polls are the real polls_2022.json)."""
 import json
 import random
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import backtest_2022 as bt
 import run_ranker
@@ -76,6 +76,86 @@ def test_cli_evaluate(tmp_path=None):
     assert set(json.load(open(out, encoding="utf-8"))["mae"]) == {"polls", "youtube", "blend", "uniform"}
 
 
+def test_field_is_fixed_when_a_candidate_has_no_videos():
+    # regression: dropping every Macron video removed him from the table and renormalised the
+    # official shares (Le Pen 23.15 % -> 32.09 %)
+    polls = run_ranker.load_polls("polls_2022.json")
+    full = bt.evaluate(_fixture(), polls, n_bootstrap=20)
+    vids = [v for v in _fixture() if "Macron" not in v["snippet"]["title"]]
+    ev = bt.evaluate(vids, polls, n_bootstrap=20)
+    table = {r["candidate"]: r for r in ev["table"]}
+    assert set(table) == set(bt.OFFICIAL_2022) == {r["candidate"] for r in full["table"]}
+    assert table["Emmanuel Macron"]["youtube"] == 0 and table["Emmanuel Macron"]["videos"] == 0
+    assert abs(table["Marine Le Pen"]["result"] - 23.15) < 0.02          # renormalised over the 12: 23.16
+    assert {r["candidate"]: r["result"] for r in ev["table"]} == {r["candidate"]: r["result"] for r in full["table"]}
+    assert {r["candidate"]: r["polls"] for r in ev["table"]} == {r["candidate"]: r["polls"] for r in full["table"]}
+    assert ev["candidates_without_videos"] == ["Emmanuel Macron"]
+    assert abs(sum(r["youtube"] for r in ev["table"]) - 100) < 0.05
+
+
+def test_evaluate_enforces_publication_window():
+    polls = run_ranker.load_polls("polls_2022.json")
+    base = bt.evaluate(_fixture(), polls, n_bootstrap=20)
+
+    def video(i, when):
+        return {"id": f"w{i}", "snippet": {"title": f"Marine Le Pen, extrait {i}", "channelTitle": "BFMTV",
+                "tags": [], "description": "", "publishedAt": when.isoformat().replace("+00:00", "Z")},
+                "statistics": {"viewCount": "10", "likeCount": "0", "commentCount": "0", bt.REACH_FIELD: 5000}}
+    at_cutoff = video(1, bt.CUTOFF)                                   # excluded: window is [START, CUTOFF)
+    after = video(2, datetime(2022, 4, 11, 12, tzinfo=timezone.utc))  # after the vote
+    before_start = video(3, bt.START - timedelta(seconds=1))
+    at_start = video(4, bt.START)                                     # included
+    ev = bt.evaluate(_fixture() + [at_cutoff, after, before_start], polls, n_bootstrap=20)
+    assert ev["n_videos"] == base["n_videos"] and ev["dropped_outside_window"] == 3
+    assert ev["table"] == base["table"]
+    assert bt.in_window(at_start) and not bt.in_window(at_cutoff) and not bt.in_window(after)
+    assert bt.evaluate(_fixture() + [at_start], polls, n_bootstrap=20)["n_videos"] == base["n_videos"] + 1
+
+
+def _http_error(reason, code=403):
+    import io
+    from urllib.error import HTTPError
+    body = json.dumps({"error": {"code": code, "errors": [{"reason": reason, "domain": "youtube.commentThread"}]}})
+    return HTTPError("https://www.googleapis.com/youtube/v3/commentThreads", code, "Forbidden", {}, io.BytesIO(body.encode()))
+
+
+def test_comments_disabled_vs_api_failures():
+    original = run_ranker.get
+
+    def raising(reason):
+        def get(endpoint, **params):
+            raise _http_error(reason)
+        return get
+    try:
+        run_ranker.get = raising("commentsDisabled")
+        assert bt.count_comments_before("x", bt.CUTOFF, 10) == (0, 0, True, 1)
+        for reason in ("quotaExceeded", "forbidden", "insufficientPermissions"):
+            run_ranker.get = raising(reason)
+            try:
+                bt.count_comments_before("x", bt.CUTOFF, 10)
+                raise AssertionError(f"{reason} was treated as zero comments")
+            except RuntimeError as e:
+                assert reason in str(e)
+        # an error raised after some pages also propagates instead of returning a partial count
+        pages = iter([{"items": [], "nextPageToken": "p2"}])
+
+        def flaky(endpoint, **params):
+            try:
+                return next(pages)
+            except StopIteration:
+                raise _http_error("quotaExceeded")
+        run_ranker.get = flaky
+        try:
+            bt.count_comments_before("x", bt.CUTOFF, 10)
+            raise AssertionError("quotaExceeded on page 2 was swallowed")
+        except RuntimeError:
+            pass
+    finally:
+        run_ranker.get = original
+
+
 if __name__ == "__main__":
     test_candidates_cover_the_field(); test_uses_precutoff_comments_not_views()
-    test_count_comments_before(); test_cli_evaluate(); print("\nall backtest tests passed")
+    test_count_comments_before(); test_cli_evaluate()
+    test_field_is_fixed_when_a_candidate_has_no_videos(); test_evaluate_enforces_publication_window()
+    test_comments_disabled_vs_api_failures(); print("\nall backtest tests passed")

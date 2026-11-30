@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from candidate_ranker import Candidate, CandidateRanker, RankerConfig, _power_shares, _spearman, calibrate
+from candidate_ranker import Candidate, CandidateRanker, RankerConfig, _spearman
 from polls import map_names
 
 # Official first-round results, 10 April 2022, % of expressed votes.
@@ -139,27 +139,43 @@ def collect(out: str, max_upload_pages: int, max_comment_pages: int):
     print(f"saved {len(videos)} videos → {out}; API calls {used}", file=sys.stderr)
 
 
+def api_error_reasons(error) -> set[str]:
+    """YouTube API error reasons ("commentsDisabled", "quotaExceeded", ...) from an HTTPError body."""
+    try:
+        body = json.loads(error.read().decode("utf-8") or "{}")
+    except (AttributeError, ValueError, UnicodeDecodeError):
+        return set()
+    return {e.get("reason", "") for e in body.get("error", {}).get("errors", [])} - {""}
+
+
 def count_comments_before(video_id: str, cutoff: datetime, max_pages: int):
-    """Top-level comments and distinct authors posted before `cutoff` (comments disabled → 0)."""
+    """Top-level comments and distinct authors posted before `cutoff`.
+
+    A video whose comments are disabled (API reason "commentsDisabled") is a complete count of 0.
+    Any other API failure (quotaExceeded, forbidden, ...) is raised: treating it as zero would
+    silently bias the backtest.
+    """
+    from urllib.error import HTTPError
     from run_ranker import get
     n, authors, token, calls = 0, set(), None, 0
-    try:
-        while calls < max_pages:
+    while calls < max_pages:
+        try:
             page = get("commentThreads", part="snippet", videoId=video_id, maxResults=100,
                        order="time", textFormat="plainText", **({"pageToken": token} if token else {}))
-            calls += 1
-            for th in page.get("items", []):
-                c = th["snippet"]["topLevelComment"]["snippet"]
-                if _parse(c["publishedAt"]) < cutoff:
-                    n += 1
-                    authors.add(c.get("authorChannelId", {}).get("value") or c.get("authorDisplayName"))
-            token = page.get("nextPageToken")
-            if not token:
-                return n, len(authors), True, calls
-    except Exception as e:                           # commentsDisabled (403) and similar
-        if "403" in str(e):
-            return 0, 0, True, calls + 1
-        raise
+        except HTTPError as e:
+            reasons = api_error_reasons(e)
+            if "commentsDisabled" in reasons:
+                return 0, 0, True, calls + 1
+            raise RuntimeError(f"commentThreads for {video_id}: HTTP {e.code} {', '.join(sorted(reasons)) or ''}".rstrip()) from e
+        calls += 1
+        for th in page.get("items", []):
+            c = th["snippet"]["topLevelComment"]["snippet"]
+            if _parse(c["publishedAt"]) < cutoff:
+                n += 1
+                authors.add(c.get("authorChannelId", {}).get("value") or c.get("authorDisplayName"))
+        token = page.get("nextPageToken")
+        if not token:
+            return n, len(authors), True, calls
     return n, len(authors), False, calls
 
 
@@ -169,21 +185,46 @@ def _mae(pred: dict, truth: dict, names) -> float:
     return float(np.mean([abs(pred[n] - truth[n]) for n in names]))
 
 
+def in_window(video: dict, start: datetime = START, cutoff: datetime = CUTOFF) -> bool:
+    """Published in [start, cutoff)."""
+    return start <= _parse(video["snippet"]["publishedAt"]) < cutoff
+
+
+def _shares(scores: np.ndarray, alpha: float) -> np.ndarray:
+    """score ** alpha, normalised; a candidate with no attention gets exactly 0."""
+    x = np.where(scores > 0, np.power(np.maximum(scores, 1e-300), alpha), 0.0)
+    return x / x.sum() if x.sum() > 0 else x
+
+
+def fit_alpha(scores: np.ndarray, target: np.ndarray, alphas=np.linspace(0.2, 3.0, 57)) -> float:
+    """Exponent minimising mean absolute error between YouTube shares and `target` (in %)."""
+    return float(min(alphas, key=lambda a: np.mean(np.abs(_shares(scores, a) * 100 - target))))
+
+
 def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, float] = OFFICIAL_2022,
-             n_bootstrap: int = 300) -> dict:
-    ranker = CandidateRanker(CANDIDATES_2022, backtest_config(n_bootstrap=n_bootstrap))
-    rows = ranker.video_table(videos, now=CUTOFF)
-    ranking = ranker.rank(videos, now=CUTOFF, rows=rows)
+             n_bootstrap: int = 300, start: datetime = START, cutoff: datetime = CUTOFF) -> dict:
+    # The field is fixed by the polls and the result, before looking at YouTube: a candidate no video
+    # mentions stays in every comparison with zero attention instead of silently leaving the table
+    # (which would renormalise everyone else's official share).
     polls = map_names(polls, list(official))
-    names = [n for n in official if n in polls and any(r["candidate"] == n for r in ranking)]
+    names = [n for n in official if n in polls]
     if len(names) < 3:
-        raise ValueError("need >= 3 candidates present in the videos, the polls and the results")
+        raise ValueError("need >= 3 candidates present in both the polls and the results")
+    kept = [v for v in videos if in_window(v, start, cutoff)]
+    if not kept:
+        raise ValueError(f"no video published in [{start.isoformat()}, {cutoff.isoformat()})")
+    ranker = CandidateRanker(CANDIDATES_2022, backtest_config(n_bootstrap=n_bootstrap))
+    rows = ranker.video_table(kept, now=cutoff)
+    ranking = {r["candidate"]: r for r in ranker.rank(kept, now=cutoff, rows=rows)}
+    scores = np.array([ranking[n]["score"] if n in ranking else 0.0 for n in names])
 
+    def renorm(d):
+        s = sum(d[n] for n in names)
+        return {n: d[n] / s * 100 for n in names}
+    truth, poll = renorm(official), renorm(polls)
     # exponent fitted on the polls (known before the vote), never on the result
-    cal = calibrate([r for r in ranking if r["candidate"] in names], {n: polls[n] for n in names})
-    scores = np.array([next(r["score"] for r in ranking if r["candidate"] == n) for n in names])
-    yt = dict(zip(names, _power_shares(scores, cal["alpha"]) * 100))
-
+    alpha = fit_alpha(scores, np.array([poll[n] for n in names]))
+    yt = dict(zip(names, _shares(scores, alpha) * 100))
     def renorm(d):
         s = sum(d[n] for n in names)
         return {n: d[n] / s * 100 for n in names}
@@ -193,7 +234,7 @@ def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, fl
     poll_err = [truth[n] - poll[n] for n in names]
     yt_dev = [yt[n] - poll[n] for n in names]
     return {
-        "alpha_fitted_on_polls": cal["alpha"],
+        "alpha_fitted_on_polls": alpha,
         "mae": {"polls": _mae(poll, truth, names), "youtube": _mae(yt, truth, names),
                 "blend": _mae(blend, truth, names), "uniform": _mae(uniform, truth, names)},
         "rank_corr_with_result": {"polls": _spearman([poll[n] for n in names], [truth[n] for n in names]),
@@ -202,15 +243,21 @@ def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, fl
         "youtube_points_at_poll_error": _spearman(yt_dev, poll_err),
         "table": [{"candidate": n, "result": round(truth[n], 2), "polls": round(poll[n], 2),
                    "youtube": round(yt[n], 2), "blend": round(blend[n], 2),
-                   "videos": next(r["n_videos"] for r in ranking if r["candidate"] == n)}
+                   "videos": ranking[n]["n_videos"] if n in ranking else 0}
                   for n in sorted(names, key=lambda n: -truth[n])],
         "n_videos": len(rows),
-        "incomplete_comment_counts": sum(1 for v in videos if v.get("statistics", {}).get("preCutoffComplete") is False),
+        "dropped_outside_window": len(videos) - len(kept),
+        "candidates_without_videos": [n for n in names if n not in ranking],
+        "incomplete_comment_counts": sum(1 for v in kept if v.get("statistics", {}).get("preCutoffComplete") is False),
     }
 
 
 def print_evaluation(ev: dict):
     print(f"{ev['n_videos']} videos about candidates; exponent fitted on polls: {ev['alpha_fitted_on_polls']:.2f}")
+    if ev["dropped_outside_window"]:
+        print(f"  ({ev['dropped_outside_window']} videos published outside the campaign window were ignored)")
+    if ev["candidates_without_videos"]:
+        print(f"  (no video about {', '.join(ev['candidates_without_videos'])}: zero YouTube attention)")
     if ev["incomplete_comment_counts"]:
         print(f"  ({ev['incomplete_comment_counts']} videos hit the comment page cap: their counts are lower bounds)")
     print(f"\n{'candidate':<24} {'result':>7} {'polls':>7} {'youtube':>8} {'blend':>7} {'videos':>7}")
