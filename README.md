@@ -87,6 +87,28 @@ python test_backtest.py
 - **No peeking at the result.** The exponent that maps YouTube scores to shares is fitted on the final polls, which were known before the vote. The comparison against the result reports mean absolute error for polls, YouTube, a 50/50 blend and equal shares, rank correlation, and whether YouTube's deviation from the polls points the same way as the polls' actual error. In 2022, polls under-estimated Mélenchon by about 4.5 points.
 - **Data.** Collected YouTube data is git-ignored: the API terms require it to be refreshed or deleted after 30 days.
 
+## Comment stance
+
+Attention isn't support: many comments criticise the candidate a video is about. `stance.py` measures each commenter's stance (support, oppose or neutral) *towards a named candidate*, which isn't the same as sentiment: a positive comment can praise the journalist who attacks the candidate.
+
+```powershell
+python stance.py fetch --videos videos.json --out comments.json                # needs YOUTUBE_API_KEY
+python stance.py classify --videos videos.json --comments comments.json --out stance.json
+python run_ranker.py --load videos.json --stance stance.json --html dashboard.html
+python stance.py export-sample --videos videos.json --comments comments.json --n 300 --out label_me.csv
+python stance.py evaluate --labels label_me.csv --backend lexicon
+python test_stance.py
+```
+
+- **Fetch.** Top-level comments of videos that name a candidate, at 1 quota unit per 100 comments, 3 pages per video by default. Only the API reason `commentsDisabled` means a video has no comments. Quota, permission and other errors stop the run instead of being read as empty.
+- **Target.** The candidates a comment names. Otherwise, the video's main candidate, but only if one candidate leads the video outright: a comment naming nobody under an evenly split debate is skipped.
+- **Classifiers.** `lexicon` uses French cue words with clause-level negation. When a comment names several candidates, each is scored only on the clauses about them, so "Bravo Villepin, Mélenchon est un menteur" is support for Villepin and opposition to Mélenchon. A clause naming nobody continues the previous clause's subject; one before any name, or naming two candidates at once, counts for nobody. It works offline but is weak, a floor to beat. `nli` is zero-shot with a multilingual NLI model (`pip install transformers torch`; the model downloads on first use).
+- **Aggregation.** One stance per commenter per candidate (the majority of their comments), so a few prolific accounts can't dominate. The output gives support, oppose and neutral counts, plus the support share among expressed views with a 95% Wilson interval.
+- **Comment support rank.** `run_ranker.py --stance` adds two dashboard sections: support / neutral / criticism bars in attention order, and a separate ranking by support / (support + oppose) among unique commenters. The ranking shows each candidate's interval, the number of commenters who took a side, and their attention rank next to it. Only candidates with at least 30 commenters taking a side are ranked (`--stance-min-expressed`, at least 1); smaller samples are listed as weak or empty, so a single supportive comment can't read as strong evidence. It's labelled as commenter stance, not voting intention.
+- **Check before trusting.** Export a sample, fill `label` with `support` / `oppose` / `neutral`, and compare each backend's accuracy and macro-F1 against the majority-class baseline.
+
+Commenters aren't a representative sample of voters. Brigading, bots and sarcasm are common, and channels moderate differently. Use stance as one more input next to attention and polls, not as a vote estimate.
+
 ## Interface prototype
 
 Open `CS221-Election-Signals-Prototype.html` in a browser to see the 2022 comparison workflow. The prototype labels simulated social-media counts and cites its official vote totals.
