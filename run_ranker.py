@@ -62,8 +62,8 @@ def get(endpoint, **params):
         return json.load(r)
 
 
-def resolve_channel(handle, expected):
-    """Return (title, uploads playlist id) or None, refusing channels whose title doesn't match."""
+def resolve_channel(handle, expected, *, include_id=False):
+    """Return the checked channel title and uploads playlist, with its channel ID if requested."""
     key = {"id": handle} if handle.startswith("UC") else {"forHandle": handle.lstrip("@")}
     items = get("channels", part="snippet,contentDetails", **key).get("items", [])
     if not items:
@@ -77,7 +77,9 @@ def resolve_channel(handle, expected):
     if country and country not in ALLOWED_COUNTRIES:
         print(f"  ! skipped {handle}: '{title}' is registered in {country}", file=sys.stderr)
         return None
-    return title, items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+    channel = items[0]
+    result = title, channel["contentDetails"]["relatedPlaylists"]["uploads"]
+    return (*result, channel["id"]) if include_id else result
 
 
 def video_ids_since(playlist, since, limit):

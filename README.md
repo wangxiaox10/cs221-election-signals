@@ -75,11 +75,14 @@ python test_polls.py
 
 ```powershell
 python backtest_2022.py collect --out backtest_2022_videos.json      # needs YOUTUBE_API_KEY
+# Fast historical smoke test on one news channel:
+python backtest_2022.py collect --discovery search --channel @FRANCE24 --out backtest_2022_france24.json
 python backtest_2022.py evaluate --load backtest_2022_videos.json --polls polls_2022.json
 python test_backtest.py
 ```
 
 - **Time-correct reach.** The API only returns today's view and like counts, which include four years of later traffic. The backtest uses the number of top-level comments posted before the vote (cutoff: Saturday 9 April 2022, 00:00 Paris time) as each video's reach, ranks with `now` set to the cutoff, and switches off the likes-based engagement boost.
+- **Historical search.** `--discovery search` queries `présidentielle` directly inside the 2022 publication window. It is a search-index sample. Use repeated `--channel` flags to select channels from the backtest panel and inspect `coverage` in the output JSON for page limits. A single-channel run is a collection smoke test.
 - **Collection.** Walks each channel's uploads back to the window (11 March to 8 April 2022) at 1 quota unit per 50 uploads. Comments are fetched only for videos that name a 2022 candidate (1 unit per 100 comments, capped per video; counts that hit the cap are reported as lower bounds). Busy channels need many upload pages to reach 2022. The output reports the API calls used.
 - **Fixed field and window.** The compared candidates are those in both the polls and the official result, chosen before looking at YouTube. A candidate no video mentions keeps zero YouTube attention and stays in every comparison. `evaluate` ignores videos published outside [11 March 2022, cutoff) and reports how many.
 - **Insufficient data is reported, not scored.** If no pre-election comments were captured on any in-window video about a candidate (for example, because the comment page cap ran out before reaching 2022), `evaluate` reports only the poll and equal-shares baselines and marks the YouTube and blend figures unavailable (`n/a` on screen, `null` in `--json`).
