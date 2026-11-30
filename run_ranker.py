@@ -162,6 +162,8 @@ def main(argv=None):
     ap.add_argument("--stance", help="stance.json from stance.py, shown on the dashboard")
     ap.add_argument("--stance-min-expressed", type=_at_least_one, default=30, metavar="N",
                     help="commenters taking a side needed for a comment support rank (default 30)")
+    ap.add_argument("--estimate-prior-strength", type=float, default=20.0, metavar="K",
+                    help="pseudo-commenters shrinking each candidate's support toward the average (default 20)")
     ap.add_argument("--summary", help="write a JSON summary (ranking, poll comparison, coverage) to this path")
     args = ap.parse_args(argv)
 
@@ -211,12 +213,20 @@ def main(argv=None):
         from dashboard import build_dashboard
         meta = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "window_days": args.days,
                 "config": asdict(ranker.cfg), "coverage": cov, "n_fetched": len(videos)}
+        if args.polls and polls:
+            from polls import reference_polls
+            raw_polls = json.load(open(args.polls, encoding="utf-8"))
+            meta["poll_reference"] = {"source": raw_polls.get("_source", ""), "as_of": raw_polls.get("_as_of", ""),
+                                      "average": polls, "polls": reference_polls(raw_polls, 3)}
         if args.stance:
             meta["stance"] = json.load(open(args.stance, encoding="utf-8"))
             from stance import support_ranking
             meta["stance_rank"] = support_ranking(meta["stance"]["candidates"], [r["candidate"] for r in ranking],
                                                   args.stance_min_expressed)
             meta["stance_min_expressed"] = args.stance_min_expressed
+            from estimate import combine
+            meta["vote_estimate"] = combine(ranking, meta["stance"]["candidates"], polls,
+                                            prior_strength=args.estimate_prior_strength)
         with open(args.html, "w", encoding="utf-8") as f:
             f.write(build_dashboard(rows, ranking, calib, meta))
         print(f"\ndashboard written to {args.html}")
@@ -232,8 +242,11 @@ def main(argv=None):
                                                                 "spearman", "kendall_tau", "baselines_mae", "table")},
             "truncated_channels": [c["channel"] for c in short],
         }
+        if args.html and "poll_reference" in meta:
+            summary["poll_reference"] = meta["poll_reference"]
         if args.stance and args.html:
             summary["comment_support_rank"] = meta["stance_rank"]
+            summary["vote_estimate"] = meta["vote_estimate"]
         with open(args.summary, "w", encoding="utf-8") as f:
             json.dump(summary, f, ensure_ascii=False, indent=2)
 

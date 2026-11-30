@@ -166,6 +166,18 @@ const card = (id, h, sub, parent=app) => { const c = $(`<div class="card" id="${
 const g1 = $(`<div class="grid2"></div>`); app.appendChild(g1);
 const cShare = card('share', "Part d'attention YouTube", 'Part pondérée de chaque candidat, intervalle à 90 % (bootstrap sur les vidéos).', g1);
 const cPoll = C ? card('poll', 'Modèle calibré vs sondage', `Part prédite (puissance α = ${fmt(C.alpha,2)}) et part dans le sondage, renormalisées sur les candidats communs.`, g1) : null;
+const VE = M.vote_estimate || null, PR = M.poll_reference || null;
+const cEst = VE ? card('estimate', 'Estimation de vote : attention × soutien', `Part estimée ∝ attention<sup>α</sup> × (soutien des commentateurs ÷ soutien moyen)<sup>β</sup>, le soutien étant ramené vers la moyenne quand l'échantillon est petit. ${VE.fit.calibrated ? `α = ${fmt(VE.fit.alpha,2)} et β = ${fmt(VE.fit.beta,2)} sont ajustés sur les sondages ; l'erreur ci-dessous est mesurée hors échantillon (chaque candidat prédit sans lui).` : 'Non calibrée (α = β = 1) : sans sondages, ces niveaux ne sont pas comparables à des intentions de vote.'} Modèle des signaux YouTube, pas une prévision.`) : null;
+if (PR && PR.polls && PR.polls.length) {
+  const pc = $(`<div class="card" id="poll-reference"><h2>Sondages publiés de référence</h2><p class="sub">Les ${PR.polls.length} sondages les plus récents d'instituts établis (un par institut), la moyenne pondérée de tous les sondages retenus${VE && VE.fit.calibrated ? " et l'estimation YouTube" : ''}. Source : ${esc(PR.source || '—')}${PR.as_of ? `, terrain jusqu'au ${esc(PR.as_of)}` : ''}.</p><div class="scroll"></div></div>`);
+  app.appendChild(pc);
+  const est = {}; if (VE) VE.table.forEach(r=>{ if (r.estimate_on_poll_field != null) est[r.candidate] = r.estimate_on_poll_field; });
+  const names = Object.keys(PR.average).sort((a,b)=>PR.average[b]-PR.average[a]);
+  const safe = (u) => /^https?:\/\//.test(u||'') ? u : null;
+  const head = PR.polls.map(p=>`<th class="num">${esc(p.institute)}<br><span class="sub">${esc(p.end)} · n=${p.sample}${safe(p.link)?` · <a href="${esc(safe(p.link))}" target="_blank" rel="noopener">notice</a>`:''}</span></th>`).join('');
+  pc.querySelector('.scroll').innerHTML = `<table><thead><tr><th>Candidat</th>${head}<th class="num">Moyenne<br><span class="sub">pondérée</span></th>${Object.keys(est).length?'<th class="num">Estimation<br><span class="sub">YouTube</span></th>':''}</tr></thead><tbody>${
+    names.map(n=>`<tr><td>${esc(n)}</td>${PR.polls.map(p=>`<td class="num">${p.shares[n]==null?'—':fmt(p.shares[n],1)+' %'}</td>`).join('')}<td class="num"><b>${fmt(PR.average[n],1)} %</b></td>${Object.keys(est).length?`<td class="num">${est[n]==null?'—':fmt(est[n],1)+' %'}</td>`:''}</tr>`).join('')}</tbody></table>`;
+}
 const cTrend = card('trend', 'Évolution hebdomadaire', `Part d'attention par semaine de publication (${D.trend.series.length} premiers candidats), sans décroissance temporelle.`);
 const ST = M.stance && M.stance.candidates ? M.stance : null;
 const cStance = ST ? card('stance', 'Soutien ou critique dans les commentaires', `Position des commentateurs uniques envers chaque candidat (un avis par personne et par candidat). Méthode : ${esc(ST._backend || '?')}. Les commentateurs ne sont pas un échantillon représentatif des électeurs.`) : null;
@@ -297,7 +309,36 @@ function drawStance(host){
   host.appendChild($(`<p class="sub" style="margin-top:6px">Le pourcentage à droite est la part de soutien parmi les avis exprimés (soutien + critique).</p>`));
 }
 
-function drawAll(){ drawShare(cShare); if (cPoll) drawPoll(cPoll); if (cStance) drawStance(cStance); drawTrend(cTrend); drawHeat(cHeat); }
+function drawEstimate(host){
+  host.innerHTML=''; const F = VE.fit, withPoll = VE.table.filter(r=>r.poll!=null);
+  const rows = withPoll.length ? withPoll.slice().sort((a,b)=>b.poll-a.poll) : VE.table;
+  const val = r => withPoll.length ? r.estimate_on_poll_field : r.estimate, iv = r => withPoll.length ? r.interval90_on_poll_field : r.interval90;
+  if (F.calibrated) {
+    const msg = {beats_uniform_and_attention_only: "Hors échantillon, l'estimation combinée fait mieux que l'attention seule et que des parts égales.",
+                 support_adds_nothing: `Le soutien des commentateurs n'améliore pas l'estimation (β = ${fmt(F.beta,2)}) : l'attention seule fait aussi bien.`,
+                 no_better_than_uniform: "Hors échantillon, l'estimation ne fait pas mieux que des parts égales : ne pas l'interpréter comme une prévision."}[F.verdict];
+    host.appendChild($(`<div class="banner" style="margin-top:0">${msg}<br><span class="sub">Erreur moyenne hors échantillon : combinée ${fmt(F.loo_mae)} pts · attention seule ${fmt(F.attention_only.loo_mae)} pts · parts égales ${fmt(F.uniform_mae)} pts (${F.n_common} candidats sondés).</span></div>`));
+  }
+  host.appendChild($(`<div class="legend"><span><i style="background:var(--s0)"></i>Estimation, chiffre affiché (intervalle à 90 %)</span>${withPoll.length?'<span><i style="background:var(--s1)"></i>Moyenne des sondages (survol pour le détail)</span>':''}</div>`));
+  const W = host.clientWidth, rowH = 28, L = Math.min(170, W*0.38), Rm = 56, T = 6, H = T + rows.length*rowH + 24, svg = el('svg',{width:W,height:H},host);
+  const sc = niceScale(Math.max(...rows.map(r=>Math.max(iv(r)[1], r.poll||0, val(r))))), x = v => L + (W-L-Rm)*v/sc.max;
+  for (let i=0;i<=sc.k;i++){ const v=sc.step*i, X=x(v); el('line',{x1:X,x2:X,y1:T,y2:H-20,stroke:'var(--grid)'},svg); txt(svg,X,H-6,tickFmt(v,sc.step)+' %',{'text-anchor':'middle'}); }
+  rows.forEach((r,i)=>{ const y = T+i*rowH, cy = y+rowH/2;
+    txt(svg, L-8, cy+4, r.candidate, {'text-anchor':'end', class:'lbl'});
+    el('rect',{x:L,y:y+8,width:Math.max(2,x(val(r))-L),height:rowH-16,rx:4,fill:'var(--s0)','fill-opacity':r.has_stance?1:.45},svg);
+    el('line',{x1:x(iv(r)[0]),x2:x(iv(r)[1]),y1:cy,y2:cy,stroke:'var(--text-secondary)','stroke-width':1.5},svg);
+    if (r.poll!=null) el('circle',{cx:x(r.poll),cy,r:5,fill:'var(--s1)',stroke:'var(--surface-1)','stroke-width':2},svg);
+    let lx = Math.max(x(val(r)), x(iv(r)[1])) + 6;                  // value label next to the bar, not the poll dot
+    if (r.poll!=null && x(r.poll) > lx - 8 && x(r.poll) < lx + 48) lx = x(r.poll) + 10;
+    txt(svg, lx, cy+4, fmt(val(r))+' %', {class:'lbl'});
+    const hit = el('rect',{x:0,y,width:W,height:rowH,fill:'transparent'},svg);
+    hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(r.candidate)}</b>Estimation ${fmt(val(r))} % [${fmt(iv(r)[0])} ; ${fmt(iv(r)[1])}]${r.poll!=null?`<br>Sondages ${fmt(r.poll)} % · écart ${r.error>0?'+':''}${fmt(r.error)} pts`:''}<br>Attention ${fmt(r.attention)} %<br>Soutien ${r.support_raw==null?'aucun avis':fmt(r.support_raw*100,0)+' % brut sur '+r.expressed+' avis'} → ${fmt(r.support_shrunk*100,0)} % après lissage`));
+    hit.addEventListener('mouseleave',hideTip); });
+  const others = withPoll.length ? VE.table.filter(r=>r.poll==null) : [];
+  host.appendChild($(`<p class="sub" style="margin-top:6px">Barres pâles : pas de données de soutien (aucun ajustement). ${others.length ? `Sans sondage, non affichés : ${others.map(r=>esc(r.candidate)).join(', ')}.` : ''}</p>`));
+}
+
+function drawAll(){ drawShare(cShare); if (cPoll) drawPoll(cPoll); if (cEst) drawEstimate(cEst); if (cStance) drawStance(cStance); drawTrend(cTrend); drawHeat(cHeat); }
 drawAll(); drawTable();
 let rt; addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(drawAll, 120); });
 </script></body></html>

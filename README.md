@@ -132,6 +132,22 @@ python test_stance.py
 
 Commenters aren't a representative sample of voters. Brigading, bots and sarcasm are common, and channels moderate differently. Use stance as one more input next to attention and polls, not as a vote estimate.
 
+## Combined vote estimate
+
+With `--stance`, the dashboard adds an **attention × support** estimate and, with `--polls`, a table of reference polls. `pipeline.py --stance` does both.
+
+    estimate ∝ attention^α × (support among commenters ÷ average commenter support)^β
+
+- **Shrunk support.** Each candidate's support is pulled toward the average with 20 pseudo-commenters (`--estimate-prior-strength`), so one supportive comment barely moves the estimate. Candidates without stance data get no adjustment and show as pale bars.
+- **Calibration.** α and β are fitted on the polls when at least 4 polled candidates are available. Otherwise α = β = 1 and the estimate is labelled uncalibrated.
+- **Honest comparison.** A model fitted on polls and then compared with the same polls is circular, so the dashboard reports the *leave-one-out* error (each candidate predicted from parameters fitted on the others). It also reports the same for attention only (β = 0) and for equal shares, plus a one-line verdict: the combination helps, support adds nothing, or the model is no better than equal shares.
+- **Interval.** Approximate 90% interval from 2,000 draws: attention from the ranker's interval, support from its Beta posterior.
+- **Scale.** Estimates are compared with polls on the polls' own scale, so the polled candidates add up to the same total as in the polls.
+
+**Reference polls.** The dashboard lists the three most recent polls from established institutes (Ifop, Ipsos, Elabe, Odoxa, Harris Interactive, OpinionWay, BVA, Kantar/Verian, Viavoice), one per institute. Each comes with its fieldwork date, sample size and notice link, alongside the weighted average and the YouTube estimate. `polls.py` now stores each poll's figures in `_polls[].shares`.
+
+This is a model of YouTube signals, not a forecast. Read it next to the polls, not instead of them.
+
 ## Interface prototype
 
 Open `CS221-Election-Signals-Prototype.html` in a browser to see the 2022 comparison workflow. The prototype labels simulated social-media counts and cites its official vote totals.

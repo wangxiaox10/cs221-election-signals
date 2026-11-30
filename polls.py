@@ -240,6 +240,7 @@ def build_reference(polls: list[Poll], round_: int = 1, before: date | None = No
         raise ValueError("no poll matches the round and date window")
     as_of = before or max(p.end for p in chosen)
     agg = aggregate(chosen, as_of, half_life_days, targets or field_names)
+    names = display_names(chosen, targets or field_names)
     out = {
         "_source": source,
         "_as_of": as_of.isoformat(),
@@ -249,13 +250,36 @@ def build_reference(polls: list[Poll], round_: int = 1, before: date | None = No
                     f" x sqrt(sample)"),
         "_polls": [{"id": p.id, "institute": p.institute, "end": p.end.isoformat(), "sample": round(p.sample),
                     "hypothesis": p.hypothesis, "rolling": p.rolling, "link": p.link,
-                    "weight": round(agg["weights"][p.id], 2)} for p in chosen],
+                    "weight": round(agg["weights"][p.id], 2),
+                    "shares": {names[normalize(n)]: v for n, v in p.shares.items()}} for p in chosen],
         "_spread": {n: [round(lo, 2), round(hi, 2)] for n, (lo, hi) in agg["spread"].items()},
         "_excluded": [{"id": p.id, "institute": p.institute, "end": p.end.isoformat(),
                        "hypothesis": p.hypothesis, "reason": "different candidate line-up"} for p in excluded],
     }
     out.update({n: round(v, 2) for n, v in agg["shares"].items()})
     return out
+
+
+# Long-established national pollsters that publish regular voting-intention waves.
+MAINSTREAM_INSTITUTES = ("ifop", "ipsos", "elabe", "odoxa", "harris interactive", "opinion way", "opinionway",
+                         "bva", "kantar", "verian", "viavoice")
+
+
+def is_mainstream(institute: str) -> bool:
+    name = normalize(institute)
+    return any(m in name for m in MAINSTREAM_INSTITUTES)
+
+
+def reference_polls(reference: dict, n: int = 3) -> list[dict]:
+    """The `n` most recent polls of a polls.json, one per institute, mainstream institutes first.
+    Each poll carries its institute, fieldwork end, sample, notice link and shares."""
+    polls = [p for p in reference.get("_polls", []) if p.get("shares")]
+    newest = {}
+    for p in sorted(polls, key=lambda p: (p["end"], p.get("sample", 0))):
+        newest[normalize(p["institute"])] = p
+    ordered = sorted(newest.values(), key=lambda p: (not is_mainstream(p["institute"]), [-ord(c) for c in p["end"]],
+                                                     -p.get("sample", 0)))
+    return ordered[:n]
 
 
 def main(argv=None):
