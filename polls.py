@@ -12,8 +12,10 @@ Method
   1. Keep one round (first round by default) and polls whose fieldwork ended in
      [before - window_days, before].
   2. A poll can test several hypotheses (different candidate line-ups). Keep, per poll, the
-     hypothesis whose candidates best match the field being modelled (Jaccard overlap).
-  3. Keep the latest poll per institute: rolling series publish overlapping daily waves, and
+     hypothesis whose candidates best match the field being modelled (Jaccard overlap), then keep
+     only the polls whose hypothesis has that same line-up: shares from different line-ups
+     can't be averaged (A 60 / B 40 and A 60 / C 40 would sum to 140 %).
+  3. Then keep the latest poll per institute: rolling series publish overlapping daily waves, and
      one institute shouldn't count several times (house effects).
   4. Weighted average per candidate, weight = 0.5 ** (age / half_life) * sqrt(sample),
      over the polls that include the candidate.
@@ -127,16 +129,31 @@ def _overlap(names, field_names) -> float:
     return len(a & b) / len(a | b) if a | b else 0.0
 
 
+def lineup(p: Poll) -> frozenset:
+    """The set of candidates a poll's hypothesis tested (accent/case-insensitive)."""
+    return frozenset(normalize(n) for n in p.shares)
+
+
 def select(polls: list[Poll], round_: int = 1, before: date | None = None, window_days: int = 14,
-           field_names: list[str] | None = None, per_institute: str = "latest") -> list[Poll]:
-    """Filter by round and fieldwork window, pick one hypothesis per poll, one poll per institute."""
+           field_names: list[str] | None = None, per_institute: str = "latest",
+           excluded: list | None = None) -> list[Poll]:
+    """Filter by round and fieldwork window, pick one hypothesis per poll, keep only polls that
+    tested the same candidate line-up, then one poll per institute.
+
+    Averaging shares across different line-ups is meaningless (A 60 / B 40 and A 60 / C 40 would
+    add up to 140 %), so a single line-up is kept: the one closest to the field, then the one
+    covered by the most institutes, then the most recent (without a field, the most widely polled
+    line-up comes first). Polls dropped for another line-up are
+    appended to `excluded` when a list is given.
+    """
     before = before or max(p.end for p in polls)
     since = before - timedelta(days=window_days)
     kept = [p for p in polls if p.round == round_ and since <= p.end <= before]
     if not kept:
         return []
     # field to match hypotheses against: given, else the most recent poll's largest hypothesis
-    if not field_names:
+    given = bool(field_names)
+    if not given:
         latest = max(kept, key=lambda p: (p.end, len(p.shares)))
         field_names = list(latest.shares)
     best: dict[str, Poll] = {}
@@ -145,7 +162,20 @@ def select(polls: list[Poll], round_: int = 1, before: date | None = None, windo
         if p.id not in best or score > best[p.id].extra["score"]:
             p.extra["score"] = score
             best[p.id] = p
-    chosen = list(best.values())
+    groups: dict[frozenset, list[Poll]] = {}
+    for p in best.values():
+        groups.setdefault(lineup(p), []).append(p)
+    def institutes(lu):
+        return len({normalize(p.institute) for p in groups[lu]})
+
+    def closeness(lu):
+        return _overlap(lu, field_names)
+    # a field given by the user wins; without one, the most widely polled line-up does
+    order = (closeness, institutes) if given else (institutes, closeness)
+    target = max(groups, key=lambda lu: (order[0](lu), order[1](lu), max(p.end for p in groups[lu]), sorted(lu)))
+    chosen = groups[target]
+    if excluded is not None:
+        excluded.extend(p for lu, ps in groups.items() if lu != target for p in ps)
     if per_institute == "latest":
         latest_by: dict[str, Poll] = {}
         for p in sorted(chosen, key=lambda p: (p.end, p.sample)):
@@ -156,7 +186,10 @@ def select(polls: list[Poll], round_: int = 1, before: date | None = None, windo
 
 def aggregate(polls: list[Poll], as_of: date, half_life_days: float = 5.0,
               targets: list[str] | None = None) -> dict:
-    """Weighted average per candidate; returns {"shares", "spread", "weights"}."""
+    """Weighted average per candidate over polls that all tested the same line-up;
+    returns {"shares", "spread", "weights"}."""
+    if len({lineup(p) for p in polls}) > 1:
+        raise ValueError("polls test different candidate line-ups; select() keeps a single one")
     num, den, values = {}, {}, {}
     weights = {}
     for p in polls:
@@ -175,7 +208,8 @@ def aggregate(polls: list[Poll], as_of: date, half_life_days: float = 5.0,
 def build_reference(polls: list[Poll], round_: int = 1, before: date | None = None, window_days: int = 14,
                     half_life_days: float = 5.0, field_names: list[str] | None = None,
                     targets: list[str] | None = None, per_institute: str = "latest", source: str = "") -> dict:
-    chosen = select(polls, round_, before, window_days, field_names, per_institute)
+    excluded: list[Poll] = []
+    chosen = select(polls, round_, before, window_days, field_names, per_institute, excluded)
     if not chosen:
         raise ValueError("no poll matches the round and date window")
     as_of = before or max(p.end for p in chosen)
@@ -184,12 +218,15 @@ def build_reference(polls: list[Poll], round_: int = 1, before: date | None = No
         "_source": source,
         "_as_of": as_of.isoformat(),
         "_method": (f"round {round_}; fieldwork ending {window_days} days before {as_of}; best-matching "
-                    f"hypothesis per poll; {per_institute} poll per institute; weight 0.5^(age/{half_life_days}d)"
+                    f"hypothesis per poll; only polls with that same candidate line-up; {per_institute} poll per "
+                    f"institute; weight 0.5^(age/{half_life_days}d)"
                     f" x sqrt(sample)"),
         "_polls": [{"id": p.id, "institute": p.institute, "end": p.end.isoformat(), "sample": round(p.sample),
                     "hypothesis": p.hypothesis, "rolling": p.rolling, "link": p.link,
                     "weight": round(agg["weights"][p.id], 2)} for p in chosen],
         "_spread": {n: [round(lo, 2), round(hi, 2)] for n, (lo, hi) in agg["spread"].items()},
+        "_excluded": [{"id": p.id, "institute": p.institute, "end": p.end.isoformat(),
+                       "hypothesis": p.hypothesis, "reason": "different candidate line-up"} for p in excluded],
     }
     out.update({n: round(v, 2) for n, v in agg["shares"].items()})
     return out

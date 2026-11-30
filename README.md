@@ -61,7 +61,8 @@ python test_polls.py
 ```
 
 - **Sources.** [NSPPolls](https://github.com/nsppolls/nsppolls) for 2022 (downloaded by default). For 2027, add rows to `polls_2027.csv` from the notices on the [Commission des sondages](https://www.commission-des-sondages.fr/) site: one row per poll × hypothesis × candidate, with the notice URL in `link`.
-- **Hypotheses.** A poll can test several candidate line-ups. The one that best matches the modelled field is kept (`--field` sets the field; by default, the most recent poll's line-up).
+- **Hypotheses and line-ups.** A poll can test several candidate line-ups, and the one that best matches the modelled field is kept (`--field` sets the field; by default, the most recent poll's line-up). Only polls whose line-up is *identical* are then averaged, since shares from different line-ups can't be combined (A 60 / B 40 and A 60 / C 40 would sum to 140%). Polls dropped for another line-up are listed in `_excluded`.
+  When line-ups are fragmented, few polls are left: in February 2022 each institute tested its own line-up, so at most 2 institutes shared one. In the final week before the vote, all 10 institutes used the same line-up.
 - **One poll per institute.** Rolling series (Ifop, Ipsos, OpinionWay) publish overlapping daily waves, so only each institute's latest poll is kept (`--all-waves` keeps them all).
 - **Weighting.** Recency half-life (5 days by default) × √(respondents expressing a choice).
 - **Output.** Shares per candidate, plus `_polls` (the polls used, with links and weights), `_spread` (lowest and highest value per candidate) and `_method`.

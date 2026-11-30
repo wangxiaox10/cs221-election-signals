@@ -4,7 +4,7 @@ import os
 import tempfile
 from datetime import date
 
-from polls import build_reference, load_csv, load_nsppolls, main, select
+from polls import Poll, aggregate, build_reference, load_csv, load_nsppolls, main, select
 
 
 def _nsp_fixture():
@@ -102,9 +102,47 @@ def test_window_weeks():
             raise AssertionError(f"Accepted invalid window options: {flags}")
 
 
+def _poll(pid, inst, shares, end=date(2022, 4, 7), sample=1000):
+    return Poll(id=pid, institute=inst, end=end, sample=sample, round=1, hypothesis=None, shares=shares)
+
+
+def test_incompatible_lineups_are_not_mixed():
+    # regression: two equal-weight polls with different line-ups used to average to A 60, B 40, C 40 (140 %)
+    polls = [_poll("p1", "Ifop", {"A": 60, "B": 40}), _poll("p2", "Elabe", {"A": 60, "C": 40})]
+    for field in (None, ["A", "B"], ["A", "C"]):
+        ref = build_reference(polls, 1, date(2022, 4, 8), 14, 5.0, field)
+        shares = {k: v for k, v in ref.items() if not k.startswith("_")}
+        assert abs(sum(shares.values()) - 100) < 1e-9, (field, shares)
+        assert len(shares) == 2 and len(ref["_polls"]) == 1 and len(ref["_excluded"]) == 1
+    assert "B" in build_reference(polls, 1, date(2022, 4, 8), 14, 5.0, ["A", "B"])
+    assert "C" in build_reference(polls, 1, date(2022, 4, 8), 14, 5.0, ["A", "C"])
+    # aggregate() itself refuses mixed line-ups
+    try:
+        aggregate(polls, date(2022, 4, 8))
+        assert False, "aggregate accepted mixed line-ups"
+    except ValueError:
+        pass
+
+
+def test_lineup_choice_and_institute_dedup_order():
+    # the line-up covered by more institutes wins when both match the field equally
+    polls = [_poll("i1", "Ifop", {"A": 50, "B": 30, "C": 20}), _poll("e1", "Elabe", {"A": 52, "B": 28, "C": 20}),
+             _poll("h1", "Harris", {"A": 55, "B": 45, "D": 0.0001})]
+    ref = build_reference(polls, 1, date(2022, 4, 8), 14, 5.0, ["A", "B", "C", "D"])
+    assert {p["id"] for p in ref["_polls"]} == {"i1", "e1"} and [x["id"] for x in ref["_excluded"]] == ["h1"]
+    # an institute's newer poll with another line-up must not knock out its comparable older poll
+    polls = [_poll("ifop-old", "Ifop", {"A": 50, "B": 50}, end=date(2022, 4, 5)),
+             _poll("ifop-new", "Ifop", {"A": 50, "C": 50}, end=date(2022, 4, 7)),
+             _poll("elabe", "Elabe", {"A": 40, "B": 60}, end=date(2022, 4, 6))]
+    chosen = select(polls, 1, date(2022, 4, 8), 14, ["A", "B"])
+    assert sorted(p.id for p in chosen) == ["elabe", "ifop-old"]
+
+
 if __name__ == "__main__":
     test_select_and_aggregate()
     test_all_waves_keeps_rolling()
     test_csv_and_cli()
     test_window_weeks()
+    test_incompatible_lineups_are_not_mixed()
+    test_lineup_choice_and_institute_dedup_order()
     print("all poll tests passed")
