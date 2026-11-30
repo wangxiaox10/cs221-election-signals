@@ -45,7 +45,21 @@ LABELS = ("support", "oppose", "neutral")
 
 # --------------------------------------------------------------------------- fetch (network)
 
-def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relevance") -> list[dict]:
+def api_error_reasons(error) -> set[str]:
+    """YouTube API error reasons ("commentsDisabled", "quotaExceeded", ...) from an HTTPError body."""
+    try:
+        body = json.loads(error.read().decode("utf-8") or "{}")
+    except (AttributeError, ValueError, UnicodeDecodeError):
+        return set()
+    return {e.get("reason", "") for e in body.get("error", {}).get("errors", [])} - {""}
+
+
+def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relevance",
+                   disabled: list | None = None) -> list[dict]:
+    """Top-level comments of each video. A video with comments disabled (API reason
+    "commentsDisabled") is skipped and appended to `disabled`; any other API failure
+    (quotaExceeded, forbidden, ...) is raised rather than read as "no comments"."""
+    from urllib.error import HTTPError
     from run_ranker import get
     out = []
     for vid in video_ids:
@@ -54,10 +68,13 @@ def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relev
             try:
                 page = get("commentThreads", part="snippet", videoId=vid, maxResults=100, order=order,
                            textFormat="plainText", **({"pageToken": token} if token else {}))
-            except Exception as e:           # comments disabled → 403
-                if "403" in str(e):
+            except HTTPError as e:
+                reasons = api_error_reasons(e)
+                if "commentsDisabled" in reasons:
+                    if disabled is not None:
+                        disabled.append(vid)
                     break
-                raise
+                raise RuntimeError(f"commentThreads for {vid}: HTTP {e.code} {', '.join(sorted(reasons))}".rstrip()) from e
             pages += 1
             for th in page.get("items", []):
                 c = th["snippet"]["topLevelComment"]["snippet"]
@@ -276,9 +293,11 @@ def main(argv=None):
             sys.exit("set YOUTUBE_API_KEY first")
         ranker = CandidateRanker()
         ids = [x["id"] for x in _load(args.videos) if ranker.attribution(x["snippet"])]
-        comments = fetch_comments(ids, args.max_pages)
+        disabled: list[str] = []
+        comments = fetch_comments(ids, args.max_pages, disabled=disabled)
         json.dump(comments, open(args.out, "w", encoding="utf-8"), ensure_ascii=False)
-        print(f"{len(comments)} comments from {len(ids)} videos → {args.out}", file=sys.stderr)
+        print(f"{len(comments)} comments from {len(ids)} videos → {args.out}"
+              f"{f' ({len(disabled)} with comments disabled)' if disabled else ''}", file=sys.stderr)
     elif args.cmd == "classify":
         clf = get_classifier(args.backend)
         result = aggregate(label_comments(_load(args.videos), json.load(open(args.comments, encoding="utf-8")), clf))

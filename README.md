@@ -82,7 +82,7 @@ python stance.py evaluate --labels label_me.csv --backend lexicon
 python test_stance.py
 ```
 
-- **Fetch.** Top-level comments of videos that name a candidate, at 1 quota unit per 100 comments, 3 pages per video by default.
+- **Fetch.** Top-level comments of videos that name a candidate, at 1 quota unit per 100 comments, 3 pages per video by default. Only the API reason `commentsDisabled` means a video has no comments. Quota, permission and other errors stop the run instead of being read as empty.
 - **Target.** The candidates a comment names. Otherwise, the video's main candidate. A debate comment that names nobody is skipped.
 - **Classifiers.** `lexicon` uses French cue words with clause-level negation. It works offline but is weak, a floor to beat. `nli` is zero-shot with a multilingual NLI model (`pip install transformers torch`; the model downloads on first use).
 - **Aggregation.** One stance per commenter per candidate (the majority of their comments), so a few prolific accounts can't dominate. The output gives support, oppose and neutral counts, plus the support share among expressed views with a 95% Wilson interval.

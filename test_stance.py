@@ -103,6 +103,40 @@ def test_cli_and_dashboard():
     assert "Soutien ou critique" in html and '"support_share"' in html
 
 
+def _http_error(reason, code=403):
+    import io
+    from urllib.error import HTTPError
+    body = json.dumps({"error": {"code": code, "errors": [{"reason": reason}]}})
+    return HTTPError("https://www.googleapis.com/youtube/v3/commentThreads", code, "Forbidden", {}, io.BytesIO(body.encode()))
+
+
+def test_fetch_comments_disabled_vs_api_failures():
+    import run_ranker
+    original = run_ranker.get
+    page = {"items": [{"id": "t1", "snippet": {"topLevelComment": {"snippet": {
+        "textOriginal": "Bravo", "authorChannelId": {"value": "a"}, "publishedAt": "2026-11-21T12:00:00Z"}}}}]}
+
+    def get(endpoint, **params):
+        if params["videoId"] == "off":
+            raise _http_error("commentsDisabled")
+        return page
+    try:
+        run_ranker.get = get
+        disabled = []
+        out = stance.fetch_comments(["ok", "off"], disabled=disabled)
+        assert [c["videoId"] for c in out] == ["ok"] and disabled == ["off"]
+        for reason in ("quotaExceeded", "forbidden"):
+            run_ranker.get = lambda endpoint, reason=reason, **params: (_ for _ in ()).throw(_http_error(reason))
+            try:
+                stance.fetch_comments(["ok"])
+                raise AssertionError(f"{reason} was treated as no comments")
+            except RuntimeError as e:
+                assert reason in str(e)
+    finally:
+        run_ranker.get = original
+
+
 if __name__ == "__main__":
     test_targets(); test_lexicon(); test_aggregate_unique_authors(); test_labelling_roundtrip(); test_cli_and_dashboard()
+    test_fetch_comments_disabled_vs_api_failures()
     print("\nall stance tests passed")
