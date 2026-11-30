@@ -15,16 +15,62 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+# Declared candidates for 2027 as of 27 Nov 2026 (none official until the Constitutional
+# Council's list, expected 16 March 2027). Aliases are matched on accent-free, lowercase titles;
+# surnames that are also common words or names use the full name.
 CANDIDATES = {
-    "Marine Le Pen": "marine le pen",
-    "Jordan Bardella": "bardella",
-    "Jean-Luc Mélenchon": "melenchon",
+    # Far left
+    "Nathalie Arthaud": "arthaud",
+    "Anasse Kazib": "kazib",
+    "Selma Labib": "selma labib",
+    # Left
+    "Karim Bouamrane": "bouamrane",
+    "Bernard Cazeneuve": "cazeneuve",
     "Raphaël Glucksmann": "glucksmann",
-    "Édouard Philippe": "edouard philippe",
+    "Jean-Luc Mélenchon": "melenchon",
+    "Fabien Roussel": "fabien roussel",
+    # Ecologists
+    "Delphine Batho": "batho",
+    "Erwan Rohou": "erwan rohou",
+    "Marine Tondelier": "tondelier",
+    # Centre
     "Gabriel Attal": "gabriel attal",
+    "Olivier Becht": "olivier becht",
+    "Édouard Philippe": "edouard philippe",
+    # Right
+    "Xavier Bertrand": "xavier bertrand",
     "Dominique de Villepin": "villepin",
+    "Nicolas Dupont-Aignan": "dupont aignan",
+    "David Lisnard": "lisnard",
+    "Gilles Platret": "platret",
+    "Bruno Retailleau": "retailleau",
+    # Far right (Jordan Bardella runs on Marine Le Pen's ticket, not as a candidate)
+    "Marine Le Pen": "marine le pen",
+    "Florian Philippot": "philippot",
+    "Éric Zemmour": "zemmour",
+    # Other
+    "François Asselineau": "asselineau",
+    "Augustin Billetdoux": "billetdoux",
+    "Juan Branco": "juan branco",
+    "Sylvain Durif": "sylvain durif",
+    "Clara Egger": "clara egger",
+    "Francis Lalanne": "francis lalanne",
+    "Jean-François Legendre": "jean francois legendre",
+    "Mira Markovic": "mira markovic",
+    "Benoît Mathieu": "benoit mathieu",
+    "Antoine Mikolajczak": "mikolajczak",
+    "Manolo Mlekuz": "mlekuz",
+    "Natacha Polony": "polony",
+    "Teddy Riner": "teddy riner",
 }
-CHANNELS = ["@franceinfo", "@FRANCE24", "@BFMTV", "@RTLFrance", "@lemondefr", "@PublicSenat"]
+# "@CNEWS" is left out: it resolves to a Taiwanese channel ("CNEWS匯流新聞網"), not the French CNEWS.
+# @RTLFrance and @LCP did not resolve in the 2026-11-27 run; check them in coverage.csv.
+CHANNELS = [
+    "@franceinfo", "@FRANCE24", "@BFMTV", "@TF1INFO", "@LCI",
+    "@RTLFrance", "@lemondefr", "@LeFigaro", "@Mediapart",
+    "@PublicSenat", "@LCP",
+    "@hugodecrypteactus", "@GaspardG", "@Clemovitch", "@JeanMassiet", "@lemedia-tv",
+]
 BASE_URL = "https://www.googleapis.com/youtube/v3/"
 
 

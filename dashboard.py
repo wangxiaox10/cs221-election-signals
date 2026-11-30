@@ -1,0 +1,271 @@
+"""
+dashboard.py — build a self-contained HTML dashboard from the ranker's output.
+
+    from dashboard import build_dashboard
+    html = build_dashboard(rows, ranking, calib=None, meta={...})
+
+No external requests: data and chart code are inlined, so the file opens offline and can be
+shared by email. Light/dark follows the OS setting.
+"""
+from __future__ import annotations
+
+import html as _html
+import json
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+
+MAX_SERIES = 8          # categorical palette has 8 slots; the rest fold into "Other"
+TREND_SERIES = 6
+
+
+def _week_start(iso: str) -> str:
+    d = datetime.fromisoformat(iso.replace("Z", "+00:00")).date()
+    return (d - timedelta(days=d.weekday())).isoformat()
+
+
+def prepare(rows, ranking, calib=None, meta=None) -> dict:
+    top = [r["candidate"] for r in ranking[:MAX_SERIES]]
+    color = {c: i for i, c in enumerate(top)}            # identity → slot, fixed for every chart
+
+    # weekly trend: undo recency decay, so each week shows its own attention
+    wk = defaultdict(lambda: defaultdict(float))
+    for r in rows:
+        w = r["weight"] / max(r.get("recency", 1.0), 1e-12)
+        for c, a in r["attr"].items():
+            wk[_week_start(r["published"])][c] += a * w
+    weeks = sorted(wk)
+    trend_c = top[:TREND_SERIES]
+    trend = {"weeks": weeks, "series": [
+        {"name": c, "slot": color[c],
+         "values": [round(100 * wk[w][c] / (sum(wk[w].values()) or 1), 2) for w in weeks]}
+        for c in trend_c]}
+
+    # channel × candidate: share of each channel's attention
+    ch = defaultdict(lambda: defaultdict(float))
+    for r in rows:
+        for c, a in r["attr"].items():
+            ch[r["channel"]][c if c in color else "Other"] += a * r["weight"]
+    cols = top + (["Other"] if any("Other" in v for v in ch.values()) else [])
+    channels = sorted(ch, key=lambda k: -sum(ch[k].values()))
+    heat = {"channels": channels, "candidates": cols,
+            "values": [[round(100 * ch[k][c] / (sum(ch[k].values()) or 1), 1) for c in cols] for k in channels],
+            "videos": [sum(1 for r in rows if r["channel"] == k) for k in channels]}
+
+    videos = sorted(rows, key=lambda r: -r["weight"])[:30]
+    vids = [{"id": r["id"], "title": r["title"], "channel": r["channel"], "views": int(r["views"]),
+             "published": r["published"][:10], "weight": round(r["weight"], 2),
+             "candidates": ", ".join(f"{c} {a:.0%}" for c, a in sorted(r["attr"].items(), key=lambda x: -x[1]))}
+            for r in videos]
+
+    return {
+        "meta": meta or {},
+        "ranking": [{**r, "share": round(100 * r["share"], 2),
+                     "ci90": [round(100 * r["ci90"][0], 2), round(100 * r["ci90"][1], 2)],
+                     "slot": color.get(r["candidate"], -1)} for r in ranking],
+        "calib": calib and {**calib, "table": [{**t, "slot": color.get(t["candidate"], -1)} for t in calib["table"]]},
+        "trend": trend, "heat": heat, "videos": vids,
+        "n_videos": len(rows), "n_channels": len(channels),
+    }
+
+
+def build_dashboard(rows, ranking, calib=None, meta=None) -> str:
+    data = prepare(rows, ranking, calib, meta)
+    title = _html.escape((meta or {}).get("title", "Présidentielle 2027 — signaux YouTube"))
+    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    return TEMPLATE.replace("__TITLE__", title).replace("__DATA__", payload)
+
+
+TEMPLATE = r"""<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+.viz-root{color-scheme:light;--page:#f9f9f9;--surface-1:#fff;--text-primary:#191919;--text-secondary:#666;
+ --grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.10);--warn-bg:#fff7e0;
+ --s0:#257de0;--s1:#f47230;--s2:#00b894;--s3:#f2a600;--s4:#ee7fac;--s5:#008a17;--s6:#6a4ce2;--s7:#ec4647;--sx:#9a9a9a;
+ --q1:#cce3fd;--q2:#84b9f3;--q3:#338ced;--q4:#1b64be;--q5:#0e3d7e}
+@media (prefers-color-scheme:dark){.viz-root{color-scheme:dark;--page:#0b0b0b;--surface-1:#191919;--text-primary:#efefef;
+ --text-secondary:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,.10);--warn-bg:#2b2412;
+ --s0:#338ced;--s1:#e76624;--s2:#00a888;--s3:#d28e05;--s4:#e24d8b;--s5:#0aac23;--s6:#9887ef;--s7:#eb6263;--sx:#777;
+ --q1:#16263b;--q2:#1757ac;--q3:#257de0;--q4:#6aabf1;--q5:#cce3fd}}
+*{box-sizing:border-box}
+body{margin:0}
+.viz-root{background:var(--page);color:var(--text-primary);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
+ padding:24px;min-height:100vh}
+.wrap{max-width:1200px;margin:0 auto}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 2px}
+.sub{color:var(--text-secondary);font-size:13px;margin:0 0 12px}
+.banner{background:var(--warn-bg);border:1px solid var(--border);border-radius:8px;padding:10px 14px;margin:12px 0 16px;font-size:13px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:16px 0}
+.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+.tile .k{color:var(--text-secondary);font-size:12px}.tile .v{font-size:26px;font-weight:600;margin-top:2px}
+.tile .n{color:var(--text-secondary);font-size:12px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}
+.card{background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:16px;min-width:0}
+.chart{width:100%;position:relative}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--text-secondary);margin:6px 0 4px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+svg text{fill:var(--text-secondary);font-size:11px}
+svg .lbl{fill:var(--text-primary);font-size:12px}
+.tip{position:fixed;pointer-events:none;background:var(--surface-1);color:var(--text-primary);border:1px solid var(--border);
+ border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.15);display:none;z-index:9;max-width:280px}
+.tip b{display:block;margin-bottom:2px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--grid);vertical-align:top}
+th{color:var(--text-secondary);font-weight:500;cursor:pointer;white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.nw{white-space:nowrap}
+table{min-width:760px}
+#heat .chart{overflow-x:auto}
+a{color:var(--s0)}
+.scroll{overflow-x:auto}
+details{margin-top:8px;font-size:12px;color:var(--text-secondary)}
+@media (max-width:520px){.viz-root{padding:12px}.grid2{grid-template-columns:1fr}}
+</style></head>
+<body><div class="viz-root"><div class="wrap" id="app"></div><div class="tip" id="tip"></div></div>
+<script>
+const D = __DATA__;
+const $ = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const short = (c) => c === 'Other' ? 'Autres' : c.split(' ').slice(1).join(' ') || c;
+const col = (slot) => slot >= 0 ? `var(--s${slot})` : 'var(--sx)';
+const fmt = (x, d=1) => (x == null || isNaN(x)) ? '—' : Number(x).toFixed(d);
+const fmtN = (x) => x >= 1e6 ? (x/1e6).toFixed(1)+' M' : x >= 1e3 ? Math.round(x/1e3)+' k' : String(x);
+const tip = document.getElementById('tip');
+function showTip(e, html){ tip.innerHTML = html; tip.style.display='block';
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = e.clientX + 14, y = e.clientY + 14;
+  if (x + w > innerWidth - 8) x = e.clientX - w - 14; if (y + h > innerHeight - 8) y = e.clientY - h - 14;
+  tip.style.left = Math.max(8,x)+'px'; tip.style.top = Math.max(8,y)+'px'; }
+const hideTip = () => tip.style.display='none';
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs={}, parent){ const n = document.createElementNS(NS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; }
+function txt(parent, x, y, s, attrs={}){ const t = el('text', {x, y, ...attrs}, parent); t.textContent = s; return t; }
+function niceScale(v, n=4){ v = Math.max(v, 1e-9); const raw = v/n, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1,2,5,10].map(m=>m*p).find(s=>s>=raw); const k = Math.ceil(v/step - 1e-9); return {max: k*step, step, k}; }
+function tickFmt(v, step){ return step >= 1 ? fmt(v,0) : fmt(v,1); }
+
+// ---------------------------------------------------------------- layout
+const app = document.getElementById('app'), M = D.meta || {}, R = D.ranking, C = D.calib;
+app.appendChild($(`<div><h1>${esc(M.title || 'Présidentielle 2027 — signaux YouTube')}</h1>
+ <p class="sub">Généré le ${esc(M.generated_at || '')} · fenêtre ${esc(M.window_days ?? '?')} jours ·
+ ${D.n_videos} vidéos · ${D.n_channels} chaînes</p></div>`));
+if (M.demo) app.appendChild($(`<div class="banner"><b>Données de démonstration.</b> Vidéos et sondage fictifs, générés pour montrer le tableau de bord — aucun chiffre ici n'est réel.</div>`));
+app.appendChild($(`<div class="banner">Ce tableau mesure l'<b>attention</b> sur YouTube, pas l'intention de vote. Les parts « modèle » ne deviennent comparables aux sondages qu'après calibration.</div>`));
+
+const lead = R[0], tiles = $(`<div class="tiles"></div>`);
+const addTile = (k, v, n) => tiles.appendChild($(`<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n||''}</div></div>`));
+if (lead) addTile('En tête (attention)', esc(lead.candidate), `${fmt(lead.share)} % · P(n°1) ${fmt(lead.p_top1*100,0)} %`);
+addTile('Candidats détectés', R.length, `${D.n_videos} vidéos attribuées`);
+if (C) { addTile('Erreur moyenne vs sondage', fmt(C.mae_points)+' pts', `hors-échantillon (LOO) ${fmt(C.loo_mae_points)} pts`);
+         addTile('Ordre vs sondage', 'ρ '+fmt(C.spearman,2), `Kendall τ ${fmt(C.kendall_tau,2)} · α = ${fmt(C.alpha,2)}`); }
+else addTile('Sondages', '—', 'lancer avec --polls pour comparer');
+app.appendChild(tiles);
+
+const card = (id, h, sub, parent=app) => { const c = $(`<div class="card" id="${id}"><h2>${h}</h2><p class="sub">${sub}</p><div class="chart"></div></div>`); parent.appendChild(c); return c.querySelector('.chart'); };
+const g1 = $(`<div class="grid2"></div>`); app.appendChild(g1);
+const cShare = card('share', "Part d'attention YouTube", 'Part pondérée de chaque candidat, intervalle à 90 % (bootstrap sur les vidéos).', g1);
+const cPoll = C ? card('poll', 'Modèle calibré vs sondage', `Part prédite (puissance α = ${fmt(C.alpha,2)}) et part dans le sondage, renormalisées sur les candidats communs.`, g1) : null;
+const cTrend = card('trend', 'Évolution hebdomadaire', `Part d'attention par semaine de publication (${D.trend.series.length} premiers candidats), sans décroissance temporelle.`);
+const cHeat = card('heat', 'Qui parle de qui', "Répartition de l'attention de chaque chaîne entre candidats (% de la ligne). Révèle les biais de couverture.");
+const vCard = $(`<div class="card" id="videos"><h2>Vidéos les plus influentes</h2><p class="sub">Les 30 vidéos qui pèsent le plus dans le score. Cliquer un en-tête pour trier.</p><div class="scroll"></div></div>`);
+app.appendChild(vCard);
+const COV = M.coverage || [];
+if (COV.length) {
+  const bad = COV.filter(c=>c.truncated);
+  const cc = $(`<div class="card" id="coverage"><h2>Couverture des chaînes</h2><p class="sub">${bad.length ? `<b>${bad.length} chaîne(s) ne couvrent qu'une partie de la fenêtre</b> (plafond de vidéos atteint) : elles sont sous-pondérées. Relancer la collecte avec un plafond plus élevé.` : 'Toutes les chaînes couvrent la fenêtre.'} ${M.n_fetched ? `${M.n_fetched} vidéos collectées, ${D.n_videos} attribuées à un candidat.` : ''}</p><div class="scroll"></div></div>`);
+  app.insertBefore(cc, vCard);
+  cc.querySelector('.scroll').innerHTML = `<table><thead><tr><th>Chaîne</th><th class="num">Vidéos</th><th>Première</th><th>Dernière</th><th class="num">Jours couverts</th><th>État</th></tr></thead><tbody>${
+    COV.map(c=>`<tr><td>${esc(c.channel)}</td><td class="num">${c.videos}</td><td class="nw">${esc(c.first)}</td><td class="nw">${esc(c.last)}</td><td class="num">${fmt(c.days_covered)} / ${esc(M.window_days ?? '?')}</td><td class="nw">${c.truncated ? '⚠ tronquée' : '✓ complète'}</td></tr>`).join('')}</tbody></table>`;
+}
+app.appendChild($(`<details><summary>Paramètres du modèle</summary><pre>${esc(JSON.stringify(M.config || {}, null, 2))}</pre></details>`));
+
+// ---------------------------------------------------------------- charts
+function drawShare(host){
+  host.innerHTML=''; const W = host.clientWidth, rowH = 28, L = Math.min(170, W*0.38), Rm = 56, T = 8;
+  const H = T + R.length*rowH + 24, svg = el('svg', {width:W, height:H}, host);
+  const sc = niceScale(Math.max(...R.map(r => r.ci90[1]), ...R.map(r=>r.share))), max = sc.max, x = v => L + (W-L-Rm) * v / max;
+  for (let i=0;i<=sc.k;i++){ const v = sc.step*i, X = x(v);
+    el('line',{x1:X,x2:X,y1:T,y2:H-20,stroke:'var(--grid)'},svg); txt(svg,X,H-6,tickFmt(v,sc.step)+' %',{'text-anchor':'middle'}); }
+  R.forEach((r,i)=>{ const y = T + i*rowH, cy = y + rowH/2;
+    txt(svg, L-8, cy+4, r.candidate, {'text-anchor':'end', class:'lbl'});
+    el('rect',{x:L, y:y+7, width:Math.max(2,x(r.share)-L), height:rowH-14, rx:4, fill:'var(--s0)'},svg);
+    el('line',{x1:x(r.ci90[0]),x2:x(r.ci90[1]),y1:cy,y2:cy,stroke:'var(--text-secondary)','stroke-width':1.5},svg);
+    for (const v of r.ci90) el('line',{x1:x(v),x2:x(v),y1:cy-4,y2:cy+4,stroke:'var(--text-secondary)','stroke-width':1.5},svg);
+    txt(svg, Math.max(x(r.share), x(r.ci90[1]))+6, cy+4, fmt(r.share)+' %', {class:'lbl'});
+    const hit = el('rect',{x:0,y,width:W,height:rowH,fill:'transparent'},svg);
+    hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(r.candidate)}</b>Part ${fmt(r.share)} %<br>IC 90 % [${fmt(r.ci90[0])} ; ${fmt(r.ci90[1])}]<br>P(n°1) ${fmt(r.p_top1*100,0)} % · rang médian ${r.median_rank}<br>${r.n_videos} vidéos`));
+    hit.addEventListener('mouseleave',hideTip); });
+}
+
+function drawPoll(host){
+  host.innerHTML=''; host.appendChild($(`<div class="legend"><span><i style="background:var(--s0)"></i>Modèle calibré</span><span><i style="background:var(--s1)"></i>Sondage</span></div>`));
+  const rows = C.table, W = host.clientWidth, rowH = 28, L = Math.min(170, W*0.38), Rm = 20, T = 6, H = T + rows.length*rowH + 24;
+  const svg = el('svg',{width:W,height:H},host);
+  const sc = niceScale(Math.max(...rows.map(r=>Math.max(r.predicted,r.poll)))), max = sc.max, x = v => L + (W-L-Rm)*v/max;
+  for (let i=0;i<=sc.k;i++){ const v=sc.step*i, X=x(v); el('line',{x1:X,x2:X,y1:T,y2:H-20,stroke:'var(--grid)'},svg); txt(svg,X,H-6,tickFmt(v,sc.step)+' %',{'text-anchor':'middle'}); }
+  rows.forEach((r,i)=>{ const cy = T + i*rowH + rowH/2;
+    txt(svg, L-8, cy+4, r.candidate, {'text-anchor':'end', class:'lbl'});
+    el('line',{x1:x(r.predicted),x2:x(r.poll),y1:cy,y2:cy,stroke:'var(--axis)','stroke-width':2},svg);
+    el('circle',{cx:x(r.poll),cy,r:5,fill:'var(--s1)',stroke:'var(--surface-1)','stroke-width':2},svg);
+    el('circle',{cx:x(r.predicted),cy,r:5,fill:'var(--s0)',stroke:'var(--surface-1)','stroke-width':2},svg);
+    const hit = el('rect',{x:0,y:cy-rowH/2,width:W,height:rowH,fill:'transparent'},svg);
+    hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(r.candidate)}</b>Modèle ${fmt(r.predicted)} %<br>Sondage ${fmt(r.poll)} %<br>Écart ${r.error>0?'+':''}${fmt(r.error)} pts`));
+    hit.addEventListener('mouseleave',hideTip); });
+  const base = C.baselines_mae || {};
+  host.appendChild($(`<p class="sub" style="margin-top:6px">Erreur moyenne : modèle ${fmt(C.mae_points)} pts · parts égales ${fmt(base.uniform)} pts · part brute ${fmt(base['raw_share(alpha=1)'])} pts. Le modèle n'apporte quelque chose que s'il bat ces deux références hors-échantillon.</p>`));
+}
+
+function drawTrend(host){
+  host.innerHTML=''; const S = D.trend.series, wk = D.trend.weeks;
+  host.appendChild($(`<div class="legend">${S.map(s=>`<span><i style="background:${col(s.slot)}"></i>${esc(s.name)}</span>`).join('')}</div>`));
+  if (wk.length < 2){ host.appendChild($(`<p class="sub">Pas assez de semaines pour une tendance (${wk.length}).</p>`)); return; }
+  const W = host.clientWidth, H = 260, L = 40, Rm = 12, T = 10, B = 26, svg = el('svg',{width:W,height:H},host);
+  const sc = niceScale(Math.max(...S.flatMap(s=>s.values))), max = sc.max, x = i => L + (W-L-Rm)*i/(wk.length-1), y = v => T + (H-T-B)*(1-v/max);
+  for (let i=0;i<=sc.k;i++){ const v=sc.step*i; el('line',{x1:L,x2:W-Rm,y1:y(v),y2:y(v),stroke:'var(--grid)'},svg); txt(svg,L-6,y(v)+4,tickFmt(v,sc.step)+' %',{'text-anchor':'end'}); }
+  const step = Math.ceil(wk.length / Math.max(2, Math.floor((W-L)/70)));
+  wk.forEach((w,i)=>{ if (i%step===0) txt(svg,x(i),H-8,w.slice(5),{'text-anchor':'middle'}); });
+  S.forEach(s=>el('path',{d:s.values.map((v,i)=>(i?'L':'M')+x(i)+','+y(v)).join(''),fill:'none',stroke:col(s.slot),'stroke-width':2,'stroke-linejoin':'round'},svg));
+  const cross = el('line',{y1:T,y2:H-B,stroke:'var(--axis)',visibility:'hidden'},svg);
+  const dots = S.map(s=>el('circle',{r:4,fill:col(s.slot),stroke:'var(--surface-1)','stroke-width':2,visibility:'hidden'},svg));
+  const hit = el('rect',{x:L,y:T,width:W-L-Rm,height:H-T-B,fill:'transparent'},svg);
+  hit.addEventListener('mousemove',e=>{ const bx = svg.getBoundingClientRect().left, i = Math.max(0,Math.min(wk.length-1,Math.round((e.clientX-bx-L)/((W-L-Rm)/(wk.length-1)))));
+    cross.setAttribute('x1',x(i)); cross.setAttribute('x2',x(i)); cross.setAttribute('visibility','visible');
+    dots.forEach((d,k)=>{ d.setAttribute('cx',x(i)); d.setAttribute('cy',y(S[k].values[i])); d.setAttribute('visibility','visible'); });
+    const lines = S.map(s=>[s,s.values[i]]).sort((a,b)=>b[1]-a[1]).map(([s,v])=>`<span style="color:${col(s.slot)}">●</span> ${esc(s.name)} ${fmt(v)} %`).join('<br>');
+    showTip(e, `<b>Semaine du ${wk[i]}</b>${lines}`); });
+  hit.addEventListener('mouseleave',()=>{ hideTip(); cross.setAttribute('visibility','hidden'); dots.forEach(d=>d.setAttribute('visibility','hidden')); });
+}
+
+function drawHeat(host){
+  host.innerHTML=''; const Hd = D.heat, W = host.clientWidth, L = Math.min(150, W*0.3), T = 70, cellH = 26;
+  const cw = Math.max(28, (W - L - 8) / Hd.candidates.length), H = T + Hd.channels.length*cellH + 4;
+  const svg = el('svg',{width:Math.max(W, L + cw*Hd.candidates.length + 8),height:H},host);
+  const ramp = ['--q1','--q2','--q3','--q4','--q5'], bin = v => v < 5 ? -1 : v < 15 ? 0 : v < 25 ? 1 : v < 40 ? 2 : v < 60 ? 3 : 4;
+  Hd.candidates.forEach((c,j)=>{ const t = txt(svg, L + j*cw + cw/2, T-8, short(c), {'text-anchor':'start',
+      transform:`rotate(-40 ${L + j*cw + cw/2} ${T-8})`}); });
+  Hd.channels.forEach((ch,i)=>{ const y = T + i*cellH;
+    txt(svg, L-8, y+cellH/2+4, ch.length>22 ? ch.slice(0,21)+'…' : ch, {'text-anchor':'end', class:'lbl'});
+    Hd.candidates.forEach((c,j)=>{ const v = Hd.values[i][j], b = bin(v);
+      const r = el('rect',{x:L+j*cw+1,y:y+1,width:cw-2,height:cellH-2,rx:3,fill: b<0 ? 'var(--grid)' : `var(${ramp[b]})`, 'fill-opacity': b<0 ? .5 : 1},svg);
+      if (v >= 10 && cw >= 34) txt(svg, L+j*cw+cw/2, y+cellH/2+4, fmt(v,0), {'text-anchor':'middle', style:`fill:${b>=3?'#fff':'var(--text-primary)'}`});
+      r.addEventListener('mousemove',e=>showTip(e,`<b>${esc(ch)} → ${esc(c)}</b>${fmt(v)} % de l'attention de la chaîne<br>${Hd.videos[i]} vidéos de cette chaîne`));
+      r.addEventListener('mouseleave',hideTip); }); });
+  host.appendChild($(`<div class="legend"><span><i style="background:var(--grid)"></i>&lt; 5 %</span><span><i style="background:var(--q1)"></i>5–15</span><span><i style="background:var(--q2)"></i>15–25</span><span><i style="background:var(--q3)"></i>25–40</span><span><i style="background:var(--q4)"></i>40–60</span><span><i style="background:var(--q5)"></i>≥ 60 %</span></div>`));
+}
+
+let sortKey = 'weight', sortDir = -1;
+function drawTable(){
+  const host = vCard.querySelector('.scroll'), V = [...D.videos].sort((a,b)=> (a[sortKey]>b[sortKey]?1:a[sortKey]<b[sortKey]?-1:0)*sortDir);
+  const cols = [['title','Vidéo'],['channel','Chaîne'],['candidates','Candidats (attribution)'],['views','Vues','num'],['published','Publiée'],['weight','Poids','num']];
+  host.innerHTML = `<table><thead><tr>${cols.map(([k,h,c])=>`<th data-k="${k}" class="${c||''}">${h}${k===sortKey?(sortDir<0?' ↓':' ↑'):''}</th>`).join('')}</tr></thead><tbody>${
+    V.map(v=>`<tr><td>${/^[A-Za-z0-9_-]{6,20}$/.test(v.id||'') ? `<a href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">${esc(v.title)}</a>` : esc(v.title)}</td>
+      <td>${esc(v.channel)}</td><td>${esc(v.candidates)}</td><td class="num">${fmtN(v.views)}</td><td class="nw">${esc(v.published)}</td><td class="num">${fmt(v.weight,1)}</td></tr>`).join('')}</tbody></table>`;
+  host.querySelectorAll('th').forEach(th=>th.addEventListener('click',()=>{ const k = th.dataset.k; sortDir = k===sortKey ? -sortDir : -1; sortKey = k; drawTable(); }));
+}
+
+function drawAll(){ drawShare(cShare); if (cPoll) drawPoll(cPoll); drawTrend(cTrend); drawHeat(cHeat); }
+drawAll(); drawTable();
+let rt; addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(drawAll, 120); });
+</script></body></html>
+"""
