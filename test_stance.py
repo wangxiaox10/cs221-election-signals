@@ -171,9 +171,61 @@ def test_lexicon_scores_only_the_target_clauses():
     assert (res[V]["support"], res[V]["oppose"]) == (1, 0) and (res[M]["support"], res[M]["oppose"]) == (0, 1)
 
 
+def _stats(s, o, n):
+    return {"authors": s + o + n, "comments": s + o + n, "support": s, "oppose": o, "neutral": n}
+
+
+def test_support_ranking_flags_sparse_samples():
+    cands = {"Marine Le Pen": _stats(180, 240, 90), "David Lisnard": _stats(70, 40, 30),
+             "Teddy Riner": _stats(1, 0, 2),              # a single supportive comment
+             "Jean-Luc Mélenchon": _stats(150, 120, 60), "Bruno Retailleau": _stats(0, 0, 4),
+             "Dominique de Villepin": _stats(40, 10, 8)}
+    attention = ["Marine Le Pen", "David Lisnard", "Teddy Riner", "Jean-Luc Mélenchon", "Dominique de Villepin",
+                 "Bruno Retailleau"]
+    rows = stance.support_ranking(cands, attention, min_expressed=30)
+    by = {r["candidate"]: r for r in rows}
+    ranked = [r["candidate"] for r in rows if r["support_rank"]]
+    assert ranked == ["Dominique de Villepin", "David Lisnard", "Jean-Luc Mélenchon", "Marine Le Pen"]
+    assert [by[n]["support_rank"] for n in ranked] == [1, 2, 3, 4]
+    # 100 % support from one commenter is not evidence: listed, flagged, unranked, with a wide interval
+    r = by["Teddy Riner"]
+    assert r["support_share"] == 1.0 and r["sample"] == "sparse" and r["support_rank"] is None
+    assert r["expressed"] == 1 and r["ci95"][0] < 0.3 and r["attention_rank"] == 3
+    assert by["Bruno Retailleau"]["sample"] == "none" and by["Bruno Retailleau"]["support_share"] is None
+    assert [r["candidate"] for r in rows[-2:]] == ["Teddy Riner", "Bruno Retailleau"]   # sparse, then none
+    assert by["Marine Le Pen"]["attention_rank"] == 1 and by["Marine Le Pen"]["expressed"] == 420
+    # the denominator excludes neutral commenters
+    assert by["David Lisnard"]["support_share"] == 70 / 110
+    # the threshold is configurable
+    assert stance.support_ranking(cands, attention, min_expressed=1)[0]["candidate"] == "Teddy Riner"
+
+
+def test_dashboard_shows_support_rank():
+    import run_ranker, sys
+    d = tempfile.mkdtemp()
+    vp, sp, hp = (os.path.join(d, x) for x in ("v.json", "s.json", "d.html"))
+    json.dump(VIDEOS, open(vp, "w", encoding="utf-8"), ensure_ascii=False)
+    json.dump({"_backend": "lexicon", "candidates": {"Marine Le Pen": _stats(40, 10, 5), "Gabriel Attal": _stats(1, 0, 0)}},
+              open(sp, "w", encoding="utf-8"), ensure_ascii=False)
+    argv = sys.argv
+    sys.argv = ["run_ranker.py", "--load", vp, "--stance", sp, "--stance-min-expressed", "20", "--html", hp]
+    try:
+        run_ranker.main()
+    finally:
+        sys.argv = argv
+    html = open(hp, encoding="utf-8").read()
+    assert "Classement par soutien des commentateurs" in html and "pas intention de vote" in html
+    data = json.loads(html.split("const D = ", 1)[1].split(";\n", 1)[0])
+    sr = {r["candidate"]: r for r in data["meta"]["stance_rank"]}
+    assert sr["Marine Le Pen"]["support_rank"] == 1 and sr["Gabriel Attal"]["sample"] == "sparse"
+    assert data["meta"]["stance_min_expressed"] == 20
+
+
 if __name__ == "__main__":
     test_targets(); test_lexicon(); test_aggregate_unique_authors(); test_labelling_roundtrip(); test_cli_and_dashboard()
     test_fetch_comments_disabled_vs_api_failures()
     test_split_debate_has_no_fallback_target()
     test_lexicon_scores_only_the_target_clauses()
+    test_support_ranking_flags_sparse_samples()
+    test_dashboard_shows_support_rank()
     print("\nall stance tests passed")

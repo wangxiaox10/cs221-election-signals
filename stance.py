@@ -261,6 +261,33 @@ def aggregate(labelled) -> dict:
     return dict(sorted(out.items(), key=lambda kv: -kv[1]["authors"]))
 
 
+def support_ranking(candidates: dict, attention_order: list[str] | None = None, min_expressed: int = 30) -> list[dict]:
+    """Rank candidates by commenter support, support / (support + oppose) over unique commenters.
+
+    Only candidates with at least `min_expressed` commenters who took a side get a support rank;
+    sparser samples are listed but flagged ("sparse": 1 to min_expressed - 1, "none": 0), so a
+    single supportive comment can't read as strong evidence. Ranked rows are ordered by support
+    share, ties broken by the lower bound of the 95 % Wilson interval. `attention_order` (the
+    attention ranking, best first) adds each candidate's attention rank for comparison.
+    """
+    att = {n: i + 1 for i, n in enumerate(attention_order or [])}
+    rows = []
+    for name, r in candidates.items():
+        expressed = r["support"] + r["oppose"]
+        lo, hi = wilson(r["support"], expressed)
+        rows.append({"candidate": name, "support": r["support"], "oppose": r["oppose"], "neutral": r["neutral"],
+                     "authors": r["authors"], "expressed": expressed,
+                     "support_share": r["support"] / expressed if expressed else None, "ci95": [lo, hi],
+                     "sample": "ok" if expressed >= min_expressed else ("sparse" if expressed else "none"),
+                     "attention_rank": att.get(name), "support_rank": None})
+    ranked = sorted((r for r in rows if r["sample"] == "ok"), key=lambda r: (-r["support_share"], -r["ci95"][0]))
+    for i, r in enumerate(ranked, 1):
+        r["support_rank"] = i
+    rest = sorted((r for r in rows if r["sample"] != "ok"),
+                  key=lambda r: (r["sample"] == "none", -r["expressed"], r["attention_rank"] or 10 ** 6))
+    return ranked + rest
+
+
 # --------------------------------------------------------------------------- labelling & evaluation
 
 def export_sample(videos, comments, n: int, path: str, seed: int = 0, ranker=None):

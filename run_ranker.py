@@ -149,6 +149,8 @@ def main():
     ap.add_argument("--save"), ap.add_argument("--load"), ap.add_argument("--polls")
     ap.add_argument("--html", help="write an HTML dashboard to this path")
     ap.add_argument("--stance", help="stance.json from stance.py, shown on the dashboard")
+    ap.add_argument("--stance-min-expressed", type=int, default=30,
+                    help="commenters taking a side needed for a comment support rank (default 30)")
     args = ap.parse_args()
 
     capped = set()
@@ -199,6 +201,10 @@ def main():
                 "config": asdict(ranker.cfg), "coverage": cov, "n_fetched": len(videos)}
         if args.stance:
             meta["stance"] = json.load(open(args.stance, encoding="utf-8"))
+            from stance import support_ranking
+            meta["stance_rank"] = support_ranking(meta["stance"]["candidates"], [r["candidate"] for r in ranking],
+                                                  args.stance_min_expressed)
+            meta["stance_min_expressed"] = args.stance_min_expressed
         with open(args.html, "w", encoding="utf-8") as f:
             f.write(build_dashboard(rows, ranking, calib, meta))
         print(f"\ndashboard written to {args.html}")

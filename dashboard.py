@@ -169,6 +169,21 @@ const cPoll = C ? card('poll', 'Modèle calibré vs sondage', `Part prédite (pu
 const cTrend = card('trend', 'Évolution hebdomadaire', `Part d'attention par semaine de publication (${D.trend.series.length} premiers candidats), sans décroissance temporelle.`);
 const ST = M.stance && M.stance.candidates ? M.stance : null;
 const cStance = ST ? card('stance', 'Soutien ou critique dans les commentaires', `Position des commentateurs uniques envers chaque candidat (un avis par personne et par candidat). Méthode : ${esc(ST._backend || '?')}. Les commentateurs ne sont pas un échantillon représentatif des électeurs.`) : null;
+const SR = M.stance_rank || null;
+if (SR) {
+  const mn = M.stance_min_expressed || 30, nr = SR.filter(r=>r.support_rank).length;
+  const sc = $(`<div class="card" id="stance-rank"><h2>Classement par soutien des commentateurs</h2><p class="sub">Stance des commentateurs, pas intention de vote. Part de soutien = soutien ÷ (soutien + critique), un avis par commentateur unique et par candidat, avec intervalle de confiance à 95 %. Seuls les candidats avec au moins ${mn} commentateurs ayant pris position sont classés (${nr} sur ${SR.length}) ; les échantillons plus petits sont signalés et non classés.</p><div class="scroll"></div></div>`);
+  app.insertBefore(sc, document.getElementById('heat'));
+  const cell = (r) => {
+    const W = 150, H = 18, x = v => 4 + (W-8)*v;
+    if (r.support_share == null) return '<span class="sub">—</span>';
+    const o = r.sample === 'ok' ? 1 : .45;
+    return `<svg width="${W}" height="${H}" style="vertical-align:middle"><line x1="4" x2="${W-4}" y1="9" y2="9" stroke="var(--grid)" stroke-width="2"/><line x1="${x(.5)}" x2="${x(.5)}" y1="3" y2="15" stroke="var(--axis)"/><rect x="${x(r.ci95[0])}" y="5" width="${Math.max(2,x(r.ci95[1])-x(r.ci95[0]))}" height="8" rx="3" fill="var(--pos)" fill-opacity="${.3*o}"/><circle cx="${x(r.support_share)}" cy="9" r="4" fill="var(--pos)" fill-opacity="${o}" stroke="var(--surface-1)" stroke-width="1.5"/></svg> ${fmt(r.support_share*100,0)} %`;
+  };
+  const badge = (r) => r.sample === 'ok' ? '✓ suffisant' : r.sample === 'sparse' ? `⚠ faible (&lt; ${mn})` : '— aucun avis';
+  sc.querySelector('.scroll').innerHTML = `<table><thead><tr><th class="num">Rang soutien</th><th>Candidat</th><th>Part de soutien</th><th class="num">IC 95 %</th><th class="num">Avis exprimés</th><th class="num">Commentateurs</th><th class="num">Rang attention</th><th>Échantillon</th></tr></thead><tbody>${
+    SR.map(r=>`<tr style="${r.sample==='ok'?'':'color:var(--text-secondary)'}"><td class="num">${r.support_rank ?? '—'}</td><td>${esc(r.candidate)}</td><td class="nw">${cell(r)}</td><td class="num">${r.support_share==null?'—':`${fmt(r.ci95[0]*100,0)}–${fmt(r.ci95[1]*100,0)} %`}</td><td class="num">${r.expressed} <span class="sub">(${r.support} pour · ${r.oppose} contre)</span></td><td class="num">${r.authors}</td><td class="num">${r.attention_rank ?? '—'}</td><td class="nw">${badge(r)}</td></tr>`).join('')}</tbody></table>`;
+}
 const cHeat = card('heat', 'Qui parle de qui', "Répartition de l'attention de chaque chaîne entre candidats (% de la ligne). Révèle les biais de couverture.");
 const vCard = $(`<div class="card" id="videos"><h2>Vidéos les plus influentes</h2><p class="sub">Les 30 vidéos qui pèsent le plus dans le score. Cliquer un en-tête pour trier.</p><div class="scroll"></div></div>`);
 app.appendChild(vCard);
