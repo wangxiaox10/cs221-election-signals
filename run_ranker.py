@@ -141,6 +141,17 @@ def load_polls(path):
     return polls
 
 
+def _at_least_one(value: str) -> int:
+    """argparse type: an integer >= 1."""
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected an integer, got {value!r}") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {n}")
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=30)
@@ -149,7 +160,7 @@ def main():
     ap.add_argument("--save"), ap.add_argument("--load"), ap.add_argument("--polls")
     ap.add_argument("--html", help="write an HTML dashboard to this path")
     ap.add_argument("--stance", help="stance.json from stance.py, shown on the dashboard")
-    ap.add_argument("--stance-min-expressed", type=int, default=30,
+    ap.add_argument("--stance-min-expressed", type=_at_least_one, default=30, metavar="N",
                     help="commenters taking a side needed for a comment support rank (default 30)")
     args = ap.parse_args()
 

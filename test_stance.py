@@ -221,6 +221,38 @@ def test_dashboard_shows_support_rank():
     assert data["meta"]["stance_min_expressed"] == 20
 
 
+def test_support_ranking_threshold_validation():
+    # regression: min_expressed=0 made a neutral-only candidate "ok" with support_share None, and the sort
+    # crashed with TypeError: bad operand type for unary -: 'NoneType'
+    neutral_only = {"Candidate": {"support": 0, "oppose": 0, "neutral": 5, "authors": 5}}
+    for bad in (0, -1, -30, 1.5, "30", True, None):
+        try:
+            stance.support_ranking(neutral_only, min_expressed=bad)
+            raise AssertionError(f"accepted min_expressed={bad!r}")
+        except ValueError:
+            pass
+    for ok in (1, 30):
+        (row,) = stance.support_ranking(neutral_only, min_expressed=ok)
+        assert row["sample"] == "none" and row["support_rank"] is None and row["support_share"] is None
+    mixed = dict(neutral_only, Other={"support": 3, "oppose": 1, "neutral": 0, "authors": 4})
+    rows = stance.support_ranking(mixed, min_expressed=1)
+    assert [(r["candidate"], r["support_rank"], r["sample"]) for r in rows] == [("Other", 1, "ok"), ("Candidate", None, "none")]
+    # the CLI rejects values below 1 before doing any work
+    import run_ranker, sys, io
+    from contextlib import redirect_stderr
+    for bad in ("0", "-2", "abc"):
+        argv = sys.argv
+        sys.argv = ["run_ranker.py", "--load", "missing.json", "--stance", "missing.json", "--stance-min-expressed", bad]
+        try:
+            with redirect_stderr(io.StringIO()) as err:
+                run_ranker.main()
+            raise AssertionError(f"CLI accepted --stance-min-expressed {bad}")
+        except SystemExit as e:
+            assert e.code == 2 and "--stance-min-expressed" in err.getvalue()
+        finally:
+            sys.argv = argv
+
+
 if __name__ == "__main__":
     test_targets(); test_lexicon(); test_aggregate_unique_authors(); test_labelling_roundtrip(); test_cli_and_dashboard()
     test_fetch_comments_disabled_vs_api_failures()
@@ -228,4 +260,5 @@ if __name__ == "__main__":
     test_lexicon_scores_only_the_target_clauses()
     test_support_ranking_flags_sparse_samples()
     test_dashboard_shows_support_rank()
+    test_support_ranking_threshold_validation()
     print("\nall stance tests passed")
