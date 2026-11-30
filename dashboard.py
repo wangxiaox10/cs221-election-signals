@@ -82,11 +82,11 @@ TEMPLATE = r"""<!DOCTYPE html>
 .viz-root{color-scheme:light;--page:#f9f9f9;--surface-1:#fff;--text-primary:#191919;--text-secondary:#666;
  --grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.10);--warn-bg:#fff7e0;
  --s0:#257de0;--s1:#f47230;--s2:#00b894;--s3:#f2a600;--s4:#ee7fac;--s5:#008a17;--s6:#6a4ce2;--s7:#ec4647;--sx:#9a9a9a;
- --q1:#cce3fd;--q2:#84b9f3;--q3:#338ced;--q4:#1b64be;--q5:#0e3d7e}
+ --q1:#cce3fd;--q2:#84b9f3;--q3:#338ced;--q4:#1b64be;--q5:#0e3d7e;--pos:#257de0;--neg:#ec4647;--mid:#d9d9d9}
 @media (prefers-color-scheme:dark){.viz-root{color-scheme:dark;--page:#0b0b0b;--surface-1:#191919;--text-primary:#efefef;
  --text-secondary:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,.10);--warn-bg:#2b2412;
  --s0:#338ced;--s1:#e76624;--s2:#00a888;--s3:#d28e05;--s4:#e24d8b;--s5:#0aac23;--s6:#9887ef;--s7:#eb6263;--sx:#777;
- --q1:#16263b;--q2:#1757ac;--q3:#257de0;--q4:#6aabf1;--q5:#cce3fd}}
+ --q1:#16263b;--q2:#1757ac;--q3:#257de0;--q4:#6aabf1;--q5:#cce3fd;--pos:#338ced;--neg:#eb6263;--mid:#383838}}
 *{box-sizing:border-box}
 body{margin:0}
 .viz-root{background:var(--page);color:var(--text-primary);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
@@ -167,6 +167,8 @@ const g1 = $(`<div class="grid2"></div>`); app.appendChild(g1);
 const cShare = card('share', "Part d'attention YouTube", 'Part pondérée de chaque candidat, intervalle à 90 % (bootstrap sur les vidéos).', g1);
 const cPoll = C ? card('poll', 'Modèle calibré vs sondage', `Part prédite (puissance α = ${fmt(C.alpha,2)}) et part dans le sondage, renormalisées sur les candidats communs.`, g1) : null;
 const cTrend = card('trend', 'Évolution hebdomadaire', `Part d'attention par semaine de publication (${D.trend.series.length} premiers candidats), sans décroissance temporelle.`);
+const ST = M.stance && M.stance.candidates ? M.stance : null;
+const cStance = ST ? card('stance', 'Soutien ou critique dans les commentaires', `Position des commentateurs uniques envers chaque candidat (un avis par personne et par candidat). Méthode : ${esc(ST._backend || '?')}. Les commentateurs ne sont pas un échantillon représentatif des électeurs.`) : null;
 const cHeat = card('heat', 'Qui parle de qui', "Répartition de l'attention de chaque chaîne entre candidats (% de la ligne). Révèle les biais de couverture.");
 const vCard = $(`<div class="card" id="videos"><h2>Vidéos les plus influentes</h2><p class="sub">Les 30 vidéos qui pèsent le plus dans le score. Cliquer un en-tête pour trier.</p><div class="scroll"></div></div>`);
 app.appendChild(vCard);
@@ -264,7 +266,23 @@ function drawTable(){
   host.querySelectorAll('th').forEach(th=>th.addEventListener('click',()=>{ const k = th.dataset.k; sortDir = k===sortKey ? -sortDir : -1; sortKey = k; drawTable(); }));
 }
 
-function drawAll(){ drawShare(cShare); if (cPoll) drawPoll(cPoll); drawTrend(cTrend); drawHeat(cHeat); }
+function drawStance(host){
+  host.innerHTML=''; host.appendChild($(`<div class="legend"><span><i style="background:var(--pos)"></i>Soutien</span><span><i style="background:var(--mid)"></i>Neutre</span><span><i style="background:var(--neg)"></i>Critique</span></div>`));
+  const order = R.map(r=>r.candidate).filter(n=>ST.candidates[n]).concat(Object.keys(ST.candidates).filter(n=>!R.some(r=>r.candidate===n)));
+  const W = host.clientWidth, rowH = 28, L = Math.min(170, W*0.38), Rm = 64, T = 4, H = T + order.length*rowH + 6;
+  const svg = el('svg',{width:W,height:H},host), bw = W - L - Rm;
+  order.forEach((n,i)=>{ const r = ST.candidates[n], y = T + i*rowH, tot = r.authors || 1;
+    txt(svg, L-8, y+rowH/2+4, n, {'text-anchor':'end', class:'lbl'});
+    let x = L; [['support','--pos'],['neutral','--mid'],['oppose','--neg']].forEach(([k,c],j)=>{ const w = bw * r[k] / tot;
+      if (w > 0) el('rect',{x:x+(j?1:0), y:y+7, width:Math.max(0,w-(j?1:0)), height:rowH-14, rx:3, fill:`var(${c})`},svg); x += w; });
+    txt(svg, L+bw+6, y+rowH/2+4, r.support_share==null ? '—' : fmt(r.support_share*100,0)+' %', {class:'lbl'});
+    const hit = el('rect',{x:0,y,width:W,height:rowH,fill:'transparent'},svg);
+    hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(n)}</b>${r.authors} commentateurs · ${r.comments} commentaires<br>Soutien ${r.support} · neutre ${r.neutral} · critique ${r.oppose}<br>Part de soutien (hors neutres) ${r.support_share==null?'—':fmt(r.support_share*100,0)+' %'}${r.support_share==null?'':` [${fmt(r.support_share_ci95[0]*100,0)} ; ${fmt(r.support_share_ci95[1]*100,0)}]`}`));
+    hit.addEventListener('mouseleave',hideTip); });
+  host.appendChild($(`<p class="sub" style="margin-top:6px">Le pourcentage à droite est la part de soutien parmi les avis exprimés (soutien + critique).</p>`));
+}
+
+function drawAll(){ drawShare(cShare); if (cPoll) drawPoll(cPoll); if (cStance) drawStance(cStance); drawTrend(cTrend); drawHeat(cHeat); }
 drawAll(); drawTable();
 let rt; addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(drawAll, 120); });
 </script></body></html>

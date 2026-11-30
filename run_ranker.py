@@ -6,6 +6,7 @@ Usage:
     python run_ranker.py --days 30 --save videos.json
     python run_ranker.py --load videos.json --polls polls.json   # re-rank offline, compare with polls
     python run_ranker.py --load videos.json --polls polls.json --html dashboard.html
+    python run_ranker.py --load videos.json --stance stance.json --html dashboard.html   # + comment stance
 
 polls.json (fill with published poll figures, e.g. an average of recent polls; keys starting
 with "_" are ignored, so you can note the source there):
@@ -141,6 +142,7 @@ def main():
                     help="safety cap on videos per channel (default 3000, enough for 30 days of a 24h news channel)")
     ap.add_argument("--save"), ap.add_argument("--load"), ap.add_argument("--polls")
     ap.add_argument("--html", help="write an HTML dashboard to this path")
+    ap.add_argument("--stance", help="stance.json from stance.py, shown on the dashboard")
     args = ap.parse_args()
 
     capped = set()
@@ -189,6 +191,8 @@ def main():
         from dashboard import build_dashboard
         meta = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "window_days": args.days,
                 "config": asdict(ranker.cfg), "coverage": cov, "n_fetched": len(videos)}
+        if args.stance:
+            meta["stance"] = json.load(open(args.stance, encoding="utf-8"))
         with open(args.html, "w", encoding="utf-8") as f:
             f.write(build_dashboard(rows, ranking, calib, meta))
         print(f"\ndashboard written to {args.html}")

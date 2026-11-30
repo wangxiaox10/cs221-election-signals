@@ -5,3 +5,7 @@ __pycache__/
 outputs/
 youtube-pilot*/
 *.csv
+
+# collected YouTube comments (terms: refresh or delete after 30 days)
+comments.json
+label_me.csv

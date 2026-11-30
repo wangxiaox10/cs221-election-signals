@@ -48,6 +48,27 @@ Channel handles are checked when resolved: a channel whose title doesn't match, 
 
 Attention is not voting intention: controversy drives views. Treat shares as visibility until they are calibrated against polls.
 
+## Comment stance
+
+Attention isn't support: many comments criticise the candidate a video is about. `stance.py` measures each commenter's stance (support, oppose or neutral) *towards a named candidate*, which isn't the same as sentiment: a positive comment can praise the journalist who attacks the candidate.
+
+```powershell
+python stance.py fetch --videos videos.json --out comments.json                # needs YOUTUBE_API_KEY
+python stance.py classify --videos videos.json --comments comments.json --out stance.json
+python run_ranker.py --load videos.json --stance stance.json --html dashboard.html
+python stance.py export-sample --videos videos.json --comments comments.json --n 300 --out label_me.csv
+python stance.py evaluate --labels label_me.csv --backend lexicon
+python test_stance.py
+```
+
+- **Fetch.** Top-level comments of videos that name a candidate, at 1 quota unit per 100 comments, 3 pages per video by default.
+- **Target.** The candidates a comment names. Otherwise, the video's main candidate. A debate comment that names nobody is skipped.
+- **Classifiers.** `lexicon` uses French cue words with clause-level negation. It works offline but is weak, a floor to beat. `nli` is zero-shot with a multilingual NLI model (`pip install transformers torch`; the model downloads on first use).
+- **Aggregation.** One stance per commenter per candidate (the majority of their comments), so a few prolific accounts can't dominate. The output gives support, oppose and neutral counts, plus the support share among expressed views with a 95% Wilson interval.
+- **Check before trusting.** Export a sample, fill `label` with `support` / `oppose` / `neutral`, and compare each backend's accuracy and macro-F1 against the majority-class baseline.
+
+Commenters aren't a representative sample of voters. Brigading, bots and sarcasm are common, and channels moderate differently. Use stance as one more input next to attention and polls, not as a vote estimate.
+
 ## Interface prototype
 
 Open `CS221-Election-Signals-Prototype.html` in a browser to see the 2022 comparison workflow. The prototype labels simulated social-media counts and cites its official vote totals.
