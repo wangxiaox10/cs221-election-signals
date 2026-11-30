@@ -1,0 +1,169 @@
+{
+  "_source": "NSPPolls (github.com/nsppolls/nsppolls), presidentielle.json downloaded 2026-11-30",
+  "_as_of": "2022-04-08",
+  "_method": "round 1; fieldwork ending 7 days before 2022-04-08; best-matching hypothesis per poll; latest poll per institute; weight 0.5^(age/5.0d) x sqrt(sample)",
+  "_polls": [
+    {
+      "id": "20220404_0405_kat",
+      "institute": "Kantar Public",
+      "end": "2022-04-05",
+      "sample": 1032,
+      "hypothesis": null,
+      "rolling": false,
+      "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9550-kantar-vague-4-le-6-avril.pdf",
+      "weight": 21.19
+    },
+    {
+      "id": "20220404_0406_atl",
+      "institute": "Atlasintel",
+      "end": "2022-04-06",
+      "sample": 1892,
+      "hypothesis": null,
+      "rolling": false,
+      "link": "https://cdn.atlasintel.org/cd03767f-0b01-4810-b2b8-7ad965f7942d.pdf",
+      "weight": 32.96
+    },
+    {
+      "id": "20220405_0406_odx",
+      "institute": "Odoxa",
+      "end": "2022-04-06",
+      "sample": 1593,
+      "hypothesis": null,
+      "rolling": false,
+      "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9558-odoxa-l-obs-le-mascaret-7-avril.pdf",
+      "weight": 30.25
+    },
+    {
+      "id": "20220406_0407_bva",
+      "institute": "BVA",
+      "end": "2022-04-07",
+      "sample": 1010,
+      "hypothesis": null,
+      "rolling": false,
+      "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9559-bva-orange-rtl-presidentielle-2022-vague-13-le-8-avril.pdf",
+      "weight": 27.66
+    },
+    {
+      "id": "20220406_0408_clu",
+      "institute": "Cluster17",
+      "end": "2022-04-08",
+      "sample": 3099,
+      "hypothesis": null,
+      "rolling": false,
+      "link": "https://cluster17.com/wp-content/uploads/2022/04/20220408_Cluster17_Rolling_hebdomadaire_Notice_technique_Publique.pdf",
+      "weight": 55.67
+    },
+    {
+      "id": "20220407_0408_elb",
+      "institute": "Elabe",
+      "end": "2022-04-08",
+      "sample": 1199,
+      "hypothesis": null,
+      "rolling": false,
+      "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9564-elabe-bfmtv-le-08-04.pdf",
+      "weight": 34.63
+    },
+    {
+      "id": "20220407_0408_hi",
+      "institute": "Harris Interactive",
+      "end": "2022-04-08",
+      "sample": 1681,
+      "hypothesis": null,
+      "rolling": false,
+      "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9561-harris-interactive-challenges-v41.pdf",
+      "weight": 41.0
+    },
+    {
+      "id": "20220405_0408r_ifp",
+      "institute": "Ifop",
+      "end": "2022-04-08",
+      "sample": 2349,
+      "hypothesis": null,
+      "rolling": true,
+      "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9562-rdp-ifop-paris-match-lci-et-sud-radio-dates-du-08-04-2022.pdf",
+      "weight": 48.46
+    },
+    {
+      "id": "20220408_0408_ips",
+      "institute": "Ipsos",
+      "end": "2022-04-08",
+      "sample": 7321,
+      "hypothesis": null,
+      "rolling": false,
+      "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9568-ipsos-le-monde-intention-de-vote-presidentielle-1er-tour-le-8-avril-11h-du-soir.pdf",
+      "weight": 85.56
+    },
+    {
+      "id": "20220405_0408r_ow",
+      "institute": "Opinion Way",
+      "end": "2022-04-08",
+      "sample": 1837,
+      "hypothesis": null,
+      "rolling": true,
+      "link": "",
+      "weight": 42.86
+    }
+  ],
+  "_spread": {
+    "Marine Le Pen": [
+      21.0,
+      25.0
+    ],
+    "Eric Zemmour": [
+      8.0,
+      12.0
+    ],
+    "Nathalie Arthaud": [
+      0.5,
+      1.0
+    ],
+    "Jean Lassalle": [
+      1.3,
+      3.0
+    ],
+    "Nicolas Dupont-Aignan": [
+      1.5,
+      3.0
+    ],
+    "Philippe Poutou": [
+      0.4,
+      1.0
+    ],
+    "Anne Hidalgo": [
+      2.0,
+      2.5
+    ],
+    "Jean-Luc Mélenchon": [
+      16.0,
+      18.6
+    ],
+    "Emmanuel Macron": [
+      25.0,
+      28.0
+    ],
+    "Fabien Roussel": [
+      2.3,
+      3.0
+    ],
+    "Yannick Jadot": [
+      4.0,
+      5.0
+    ],
+    "Valérie Pécresse": [
+      5.3,
+      9.5
+    ]
+  },
+  "Emmanuel Macron": 26.43,
+  "Marine Le Pen": 22.85,
+  "Jean-Luc Mélenchon": 17.41,
+  "Eric Zemmour": 9.27,
+  "Valérie Pécresse": 8.27,
+  "Yannick Jadot": 4.7,
+  "Fabien Roussel": 2.7,
+  "Jean Lassalle": 2.43,
+  "Nicolas Dupont-Aignan": 2.29,
+  "Anne Hidalgo": 2.09,
+  "Philippe Poutou": 0.95,
+  "Nathalie Arthaud": 0.59
+}

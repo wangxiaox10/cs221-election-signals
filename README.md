@@ -48,6 +48,24 @@ Channel handles are checked when resolved: a channel whose title doesn't match, 
 
 Attention is not voting intention: controversy drives views. Treat shares as visibility until they are calibrated against polls.
 
+## Poll reference
+
+`polls.py` turns published polls into the `polls.json` that `run_ranker.py --polls` compares against.
+
+```powershell
+python polls.py --nsppolls --round 1 --before 2022-04-08 --window 7 --out polls_2022.json   # 2022, NSPPolls open data
+python polls.py --csv polls_2027.csv --round 1 --out polls.json                             # 2027, hand-maintained
+python test_polls.py
+```
+
+- **Sources.** [NSPPolls](https://github.com/nsppolls/nsppolls) for 2022 (downloaded by default). For 2027, add rows to `polls_2027.csv` from the notices on the [Commission des sondages](https://www.commission-des-sondages.fr/) site: one row per poll × hypothesis × candidate, with the notice URL in `link`.
+- **Hypotheses.** A poll can test several candidate line-ups. The one that best matches the modelled field is kept (`--field` sets the field; by default, the most recent poll's line-up).
+- **One poll per institute.** Rolling series (Ifop, Ipsos, OpinionWay) publish overlapping daily waves, so only each institute's latest poll is kept (`--all-waves` keeps them all).
+- **Weighting.** Recency half-life (5 days by default) × √(respondents expressing a choice).
+- **Output.** Shares per candidate, plus `_polls` (the polls used, with links and weights), `_spread` (lowest and highest value per candidate) and `_method`.
+
+`polls_2022.json` is the reference for the final week before the 10 April 2022 first round (10 institutes).
+
 ## Interface prototype
 
 Open `CS221-Election-Signals-Prototype.html` in a browser to see the 2022 comparison workflow. The prototype labels simulated social-media counts and cites its official vote totals.
