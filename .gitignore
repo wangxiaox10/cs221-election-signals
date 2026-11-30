@@ -6,6 +6,9 @@ outputs/
 youtube-pilot*/
 *.csv
 
+# hand-maintained poll inputs are data, keep them
+!polls_2027.csv
+
 # collected YouTube comments (terms: refresh or delete after 30 days)
 comments.json
 label_me.csv

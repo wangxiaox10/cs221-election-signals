@@ -1,0 +1,298 @@
+"""
+polls.py — build a poll reference (polls.json) from published voting-intention polls.
+
+Sources
+  * NSPPolls: open JSON of the 2022 presidential polls, one entry per poll with its rounds,
+    hypotheses and a link to the Commission des sondages notice.
+    https://github.com/nsppolls/nsppolls  (presidentielle.json)
+  * A hand-maintained CSV for 2027 (see polls_2027.csv for the columns), one row per
+    poll × hypothesis × candidate, filled from the Commission des sondages notices.
+
+Method
+  1. Keep one round (first round by default) and polls whose fieldwork ended in
+     [before - window_days, before].
+  2. A poll can test several hypotheses (different candidate line-ups). Keep, per poll, the
+     hypothesis whose candidates best match the field being modelled (Jaccard overlap), then keep
+     only the polls whose hypothesis has that same line-up: shares from different line-ups
+     can't be averaged (A 60 / B 40 and A 60 / C 40 would sum to 140 %).
+  3. Then keep the latest poll per institute: rolling series publish overlapping daily waves, and
+     one institute shouldn't count several times (house effects).
+  4. Weighted average per candidate, weight = 0.5 ** (age / half_life) * sqrt(sample),
+     over the polls that include the candidate.
+
+Usage
+    python polls.py --nsppolls --round 1 --before 2022-04-09 --out polls_2022.json
+    python polls.py --csv polls_2027.csv --round 1 --before 2026-11-30 --out polls.json
+
+The output keeps metadata under keys starting with "_", which run_ranker.load_polls ignores.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import sys
+import urllib.request
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+from candidate_ranker import normalize
+
+NSPPOLLS_URL = "https://raw.githubusercontent.com/nsppolls/nsppolls/master/presidentielle.json"
+ROUNDS = {"premier tour": 1, "deuxieme tour": 2, "1": 1, "2": 2}
+
+
+@dataclass
+class Poll:
+    id: str
+    institute: str
+    end: date
+    sample: float
+    round: int
+    hypothesis: str | None
+    shares: dict[str, float]               # candidate -> % of expressed votes
+    start: date | None = None
+    rolling: bool = False
+    link: str = ""
+    extra: dict = field(default_factory=dict)
+
+
+def _round(value) -> int | None:
+    return ROUNDS.get(normalize(str(value)))
+
+
+# --------------------------------------------------------------------------- loaders
+
+def load_nsppolls(source: str = NSPPOLLS_URL) -> list[Poll]:
+    """One Poll per (poll, round, hypothesis) from an NSPPolls presidentielle.json path or URL."""
+    if source.startswith("http"):
+        with urllib.request.urlopen(source, timeout=60) as r:
+            raw = json.load(r)
+    else:
+        raw = json.load(open(source, encoding="utf-8"))
+    polls = []
+    for p in raw:
+        for t in p.get("tours", []):
+            rnd = _round(t.get("tour"))
+            for h in t.get("hypotheses", []):
+                shares = {c["candidat"]: float(c["intentions"]) for c in h.get("candidats", [])
+                          if c.get("candidat") and c.get("intentions") is not None}
+                if not shares:
+                    continue
+                polls.append(Poll(
+                    id=p["id"], institute=p["nom_institut"], end=date.fromisoformat(p["fin_enquete"]),
+                    start=date.fromisoformat(p["debut_enquete"]) if p.get("debut_enquete") else None,
+                    sample=float(h.get("sous_echantillon") or p.get("echantillon") or 0),
+                    round=rnd, hypothesis=h.get("hypothese"), shares=shares,
+                    rolling=bool(p.get("rolling")), link=p.get("lien") or ""))
+    return polls
+
+
+CSV_COLUMNS = ["poll_id", "institute", "fieldwork_start", "fieldwork_end", "sample", "rolling",
+               "round", "hypothesis", "candidate", "pct", "link"]
+
+
+def load_csv(path: str) -> list[Poll]:
+    """Long-format CSV: one row per poll × hypothesis × candidate (columns in CSV_COLUMNS)."""
+    groups: dict[tuple, Poll] = {}
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            if not (row.get("poll_id") and row.get("candidate") and row.get("pct")):
+                continue
+            key = (row["poll_id"], row.get("round", "1"), row.get("hypothesis") or "")
+            if key not in groups:
+                groups[key] = Poll(
+                    id=row["poll_id"], institute=row["institute"],
+                    end=date.fromisoformat(row["fieldwork_end"]),
+                    start=date.fromisoformat(row["fieldwork_start"]) if row.get("fieldwork_start") else None,
+                    sample=float(row.get("sample") or 0), round=_round(row.get("round", "1")),
+                    hypothesis=row.get("hypothesis") or None, shares={},
+                    rolling=normalize(row.get("rolling", "")) in ("1", "true", "oui", "yes"),
+                    link=row.get("link", ""))
+            groups[key].shares[row["candidate"]] = float(row["pct"].replace(",", "."))
+    return list(groups.values())
+
+
+# --------------------------------------------------------------------------- aggregation
+
+def map_names(shares: dict[str, float], targets: list[str] | None) -> dict[str, float]:
+    """Rename poll candidates to the target spelling (accent/case-insensitive); keep others as-is."""
+    if not targets:
+        return dict(shares)
+    by_norm = {normalize(t): t for t in targets}
+    return {by_norm.get(normalize(k), k): v for k, v in shares.items()}
+
+
+def _overlap(names, field_names) -> float:
+    a, b = {normalize(n) for n in names}, {normalize(n) for n in field_names}
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
+def lineup(p: Poll) -> frozenset:
+    """The set of candidates a poll's hypothesis tested (accent/case-insensitive)."""
+    return frozenset(normalize(n) for n in p.shares)
+
+
+def select(polls: list[Poll], round_: int = 1, before: date | None = None, window_days: int = 14,
+           field_names: list[str] | None = None, per_institute: str = "latest",
+           excluded: list | None = None) -> list[Poll]:
+    """Filter by round and fieldwork window, pick one hypothesis per poll, keep only polls that
+    tested the same candidate line-up, then one poll per institute.
+
+    Averaging shares across different line-ups is meaningless (A 60 / B 40 and A 60 / C 40 would
+    add up to 140 %), so a single line-up is kept: the one closest to the field, then the one
+    covered by the most institutes, then the most recent (without a field, the most widely polled
+    line-up comes first). Polls dropped for another line-up are
+    appended to `excluded` when a list is given.
+    """
+    before = before or max(p.end for p in polls)
+    since = before - timedelta(days=window_days)
+    kept = [p for p in polls if p.round == round_ and since <= p.end <= before]
+    if not kept:
+        return []
+    # field to match hypotheses against: given, else the most recent poll's largest hypothesis
+    given = bool(field_names)
+    if not given:
+        latest = max(kept, key=lambda p: (p.end, len(p.shares)))
+        field_names = list(latest.shares)
+    best: dict[str, Poll] = {}
+    for p in kept:
+        score = (_overlap(p.shares, field_names), p.hypothesis is None)
+        if p.id not in best or score > best[p.id].extra["score"]:
+            p.extra["score"] = score
+            best[p.id] = p
+    groups: dict[frozenset, list[Poll]] = {}
+    for p in best.values():
+        groups.setdefault(lineup(p), []).append(p)
+    def institutes(lu):
+        return len({normalize(p.institute) for p in groups[lu]})
+
+    def closeness(lu):
+        return _overlap(lu, field_names)
+    # a field given by the user wins; without one, the most widely polled line-up does
+    order = (closeness, institutes) if given else (institutes, closeness)
+    target = max(groups, key=lambda lu: (order[0](lu), order[1](lu), max(p.end for p in groups[lu]), sorted(lu)))
+    chosen = groups[target]
+    if excluded is not None:
+        excluded.extend(p for lu, ps in groups.items() if lu != target for p in ps)
+    if per_institute == "latest":
+        latest_by: dict[str, Poll] = {}
+        for p in sorted(chosen, key=lambda p: (p.end, p.sample)):
+            latest_by[normalize(p.institute)] = p
+        chosen = list(latest_by.values())
+    return sorted(chosen, key=lambda p: (p.end, p.institute))
+
+
+def display_names(polls: list[Poll], targets: list[str] | None = None) -> dict[str, str]:
+    """One display name per normalized candidate key: the target spelling when one matches, else the
+    spelling most polls use, ties going to the accented form (Éric over Eric), then alphabetical."""
+    by_target = {normalize(t): t for t in targets or []}
+    spellings: dict[str, Counter] = {}
+    for p in polls:
+        for name in p.shares:
+            spellings.setdefault(normalize(name), Counter())[name] += 1
+    out = {}
+    for key, counts in spellings.items():
+        out[key] = by_target.get(key) or max(
+            counts, key=lambda n: (counts[n], sum(not c.isascii() for c in n), [-ord(c) for c in n]))
+    return out
+
+
+def aggregate(polls: list[Poll], as_of: date, half_life_days: float = 5.0,
+              targets: list[str] | None = None) -> dict:
+    """Weighted average per candidate over polls that all tested the same line-up;
+    returns {"shares", "spread", "weights"}.
+
+    Shares and ranges are accumulated by the same normalized key as lineup(), so spellings such as
+    "Éric Zemmour" and "Eric Zemmour" are one candidate, shown under a single display name.
+    """
+    if len({lineup(p) for p in polls}) > 1:
+        raise ValueError("polls test different candidate line-ups; select() keeps a single one")
+    num, den, values = {}, {}, {}
+    weights = {}
+    for p in polls:
+        age = max((as_of - p.end).days, 0)
+        w = 0.5 ** (age / half_life_days) * math.sqrt(max(p.sample, 1.0))
+        weights[p.id] = w
+        seen = set()
+        for name, pct in p.shares.items():
+            key = normalize(name)
+            if key in seen:
+                raise ValueError(f"poll {p.id} lists {name!r} twice under different spellings")
+            seen.add(key)
+            num[key] = num.get(key, 0.0) + w * pct
+            den[key] = den.get(key, 0.0) + w
+            values.setdefault(key, []).append(pct)
+    names = display_names(polls, targets)
+    shares = {names[k]: num[k] / den[k] for k in num}
+    spread = {names[k]: (min(v), max(v)) for k, v in values.items()}
+    return {"shares": dict(sorted(shares.items(), key=lambda kv: -kv[1])), "spread": spread, "weights": weights}
+
+
+def build_reference(polls: list[Poll], round_: int = 1, before: date | None = None, window_days: int = 14,
+                    half_life_days: float = 5.0, field_names: list[str] | None = None,
+                    targets: list[str] | None = None, per_institute: str = "latest", source: str = "") -> dict:
+    excluded: list[Poll] = []
+    chosen = select(polls, round_, before, window_days, field_names, per_institute, excluded)
+    if not chosen:
+        raise ValueError("no poll matches the round and date window")
+    as_of = before or max(p.end for p in chosen)
+    agg = aggregate(chosen, as_of, half_life_days, targets or field_names)
+    out = {
+        "_source": source,
+        "_as_of": as_of.isoformat(),
+        "_method": (f"round {round_}; fieldwork ending {window_days} days before {as_of}; best-matching "
+                    f"hypothesis per poll; only polls with that same candidate line-up; {per_institute} poll per "
+                    f"institute; weight 0.5^(age/{half_life_days}d)"
+                    f" x sqrt(sample)"),
+        "_polls": [{"id": p.id, "institute": p.institute, "end": p.end.isoformat(), "sample": round(p.sample),
+                    "hypothesis": p.hypothesis, "rolling": p.rolling, "link": p.link,
+                    "weight": round(agg["weights"][p.id], 2)} for p in chosen],
+        "_spread": {n: [round(lo, 2), round(hi, 2)] for n, (lo, hi) in agg["spread"].items()},
+        "_excluded": [{"id": p.id, "institute": p.institute, "end": p.end.isoformat(),
+                       "hypothesis": p.hypothesis, "reason": "different candidate line-up"} for p in excluded],
+    }
+    out.update({n: round(v, 2) for n, v in agg["shares"].items()})
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Aggregate published polls into polls.json")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--nsppolls", nargs="?", const=NSPPOLLS_URL, metavar="PATH_OR_URL",
+                     help="NSPPolls presidentielle.json (default: download from GitHub)")
+    src.add_argument("--csv", help="long-format CSV of polls (see polls_2027.csv)")
+    ap.add_argument("--round", type=int, default=1, choices=(1, 2))
+    ap.add_argument("--before", type=date.fromisoformat, help="last fieldwork date to include (default: latest)")
+    window = ap.add_mutually_exclusive_group()
+    window.add_argument("--window-weeks", type=int, choices=range(1, 13), metavar="1-12",
+                        help="lookback in whole weeks (default: 2)")
+    window.add_argument("--window", type=int, metavar="DAYS",
+                        help="lookback in days (default: 14)")
+    ap.add_argument("--half-life", type=float, default=5.0, help="recency half-life in days (default 5)")
+    ap.add_argument("--field", help="comma-separated candidate names to match hypotheses and spelling")
+    ap.add_argument("--all-waves", action="store_true", help="keep every poll instead of the latest per institute")
+    ap.add_argument("--out", default="polls.json")
+    args = ap.parse_args(argv)
+    if args.window is not None and args.window < 1:
+        ap.error("--window must be at least 1 day")
+
+    polls = load_nsppolls(args.nsppolls) if args.nsppolls else load_csv(args.csv)
+    field_names = [s.strip() for s in args.field.split(",")] if args.field else None
+    window_days = args.window if args.window is not None else 7 * (args.window_weeks or 2)
+    ref = build_reference(polls, args.round, args.before, window_days, args.half_life, field_names,
+                          per_institute="all" if args.all_waves else "latest",
+                          source="NSPPolls (github.com/nsppolls/nsppolls)" if args.nsppolls else args.csv)
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(ref, f, ensure_ascii=False, indent=2)
+    print(f"{len(ref['_polls'])} polls, as of {ref['_as_of']} → {args.out}", file=sys.stderr)
+    for k, v in ref.items():
+        if not k.startswith("_"):
+            lo, hi = ref["_spread"][k]
+            print(f"  {k:<26} {v:5.1f} %   [{lo:g} – {hi:g}]")
+
+
+if __name__ == "__main__":
+    main()
