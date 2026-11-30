@@ -5,3 +5,6 @@ __pycache__/
 outputs/
 youtube-pilot*/
 *.csv
+
+# hand-maintained poll inputs are data, keep them
+!polls_2027.csv
