@@ -203,16 +203,23 @@ def main(argv=None):
     src.add_argument("--csv", help="long-format CSV of polls (see polls_2027.csv)")
     ap.add_argument("--round", type=int, default=1, choices=(1, 2))
     ap.add_argument("--before", type=date.fromisoformat, help="last fieldwork date to include (default: latest)")
-    ap.add_argument("--window", type=int, default=14, help="days of fieldwork to include (default 14)")
+    window = ap.add_mutually_exclusive_group()
+    window.add_argument("--window-weeks", type=int, choices=range(1, 13), metavar="1-12",
+                        help="lookback in whole weeks (default: 2)")
+    window.add_argument("--window", type=int, metavar="DAYS",
+                        help="lookback in days (default: 14)")
     ap.add_argument("--half-life", type=float, default=5.0, help="recency half-life in days (default 5)")
     ap.add_argument("--field", help="comma-separated candidate names to match hypotheses and spelling")
     ap.add_argument("--all-waves", action="store_true", help="keep every poll instead of the latest per institute")
     ap.add_argument("--out", default="polls.json")
     args = ap.parse_args(argv)
+    if args.window is not None and args.window < 1:
+        ap.error("--window must be at least 1 day")
 
     polls = load_nsppolls(args.nsppolls) if args.nsppolls else load_csv(args.csv)
     field_names = [s.strip() for s in args.field.split(",")] if args.field else None
-    ref = build_reference(polls, args.round, args.before, args.window, args.half_life, field_names,
+    window_days = args.window if args.window is not None else 7 * (args.window_weeks or 2)
+    ref = build_reference(polls, args.round, args.before, window_days, args.half_life, field_names,
                           per_institute="all" if args.all_waves else "latest",
                           source="NSPPolls (github.com/nsppolls/nsppolls)" if args.nsppolls else args.csv)
     with open(args.out, "w", encoding="utf-8") as f:

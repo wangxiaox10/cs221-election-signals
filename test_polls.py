@@ -75,5 +75,36 @@ def test_csv_and_cli():
     assert set(load_polls(out)) == {"Marine Le Pen", "Édouard Philippe"}   # metadata keys ignored
 
 
+
+def test_window_weeks():
+    path = _write(_nsp_fixture())
+    out = _write("")
+    args = ["--nsppolls", path, "--before", "2022-04-08", "--out", out]
+    for flags, expected_days, expected_ids in [
+        ([], 14, {"elb", "ifop2"}),
+        (["--window-weeks", "1"], 7, {"elb", "ifop2"}),
+        (["--window-weeks", "12"], 84, {"elb", "ifop2", "old"}),
+        (["--window", "7"], 7, {"elb", "ifop2"}),
+    ]:
+        main(args + flags)
+        with open(out, encoding="utf-8") as stream:
+            reference = json.load(stream)
+        assert f"ending {expected_days} days before" in reference["_method"]
+        assert {poll["id"] for poll in reference["_polls"]} == expected_ids
+
+    for flags in (["--window-weeks", "0"], ["--window-weeks", "13"],
+                  ["--window-weeks", "2", "--window", "7"]):
+        try:
+            main(args + flags)
+        except SystemExit as error:
+            assert error.code == 2
+        else:
+            raise AssertionError(f"Accepted invalid window options: {flags}")
+
+
 if __name__ == "__main__":
-    test_select_and_aggregate(); test_all_waves_keeps_rolling(); test_csv_and_cli(); print("all poll tests passed")
+    test_select_and_aggregate()
+    test_all_waves_keeps_rolling()
+    test_csv_and_cli()
+    test_window_weeks()
+    print("all poll tests passed")

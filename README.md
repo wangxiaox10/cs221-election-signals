@@ -52,9 +52,11 @@ Attention is not voting intention: controversy drives views. Treat shares as vis
 
 `polls.py` turns published polls into the `polls.json` that `run_ranker.py --polls` compares against.
 
+Use `--window-weeks` to choose a lookback of 1 to 12 whole weeks (default: 2). Use `--window DAYS` for a custom number of days. Both include polls ending on the cutoff and earliest lookback dates.
+
 ```powershell
 python polls.py --nsppolls --round 1 --before 2022-04-08 --window 7 --out polls_2022.json   # 2022, NSPPolls open data
-python polls.py --csv polls_2027.csv --round 1 --out polls.json                             # 2027, hand-maintained
+python polls.py --csv polls_2027.csv --round 1 --window-weeks 4 --out polls.json                             # 2027, hand-maintained
 python test_polls.py
 ```
 
