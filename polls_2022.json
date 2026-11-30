@@ -1,7 +1,7 @@
 {
   "_source": "NSPPolls (github.com/nsppolls/nsppolls), presidentielle.json downloaded 2026-11-30",
   "_as_of": "2022-04-08",
-  "_method": "round 1; fieldwork ending 7 days before 2022-04-08; best-matching hypothesis per poll; latest poll per institute; weight 0.5^(age/5.0d) x sqrt(sample)",
+  "_method": "round 1; fieldwork ending 7 days before 2022-04-08; best-matching hypothesis per poll; only polls with that same candidate line-up; latest poll per institute; weight 0.5^(age/5.0d) x sqrt(sample)",
   "_polls": [
     {
       "id": "20220404_0405_kat",
@@ -154,6 +154,7 @@
       9.5
     ]
   },
+  "_excluded": [],
   "Emmanuel Macron": 26.43,
   "Marine Le Pen": 22.85,
   "Jean-Luc Mélenchon": 17.41,
