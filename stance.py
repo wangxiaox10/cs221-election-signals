@@ -19,6 +19,8 @@ Pipeline
 
 Usage
     python stance.py fetch --videos videos.json --out comments.json          # needs YOUTUBE_API_KEY
+    python stance.py fetch --videos v.json --candidates 2022 --before 2022-04-08T22:00:00Z --out c.json
+    python stance.py classify --videos v.json --comments c.json --candidates 2022 --out s.json
     python stance.py classify --videos videos.json --comments comments.json --out stance.json
     python stance.py export-sample --videos videos.json --comments comments.json --n 300 --out label_me.csv
     python stance.py evaluate --labels label_me.csv --backend lexicon
@@ -37,6 +39,7 @@ import random
 import re
 import sys
 from collections import Counter, defaultdict
+from datetime import datetime
 
 from candidate_ranker import CandidateRanker, normalize
 
@@ -54,17 +57,41 @@ def api_error_reasons(error) -> set[str]:
     return {e.get("reason", "") for e in body.get("error", {}).get("errors", [])} - {""}
 
 
+def _parse_ts(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
 def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relevance",
-                   disabled: list | None = None) -> list[dict]:
+                   disabled: list | None = None, before: datetime | None = None,
+                   incomplete: list | None = None, edited: list | None = None) -> list[dict]:
     """Top-level comments of each video. A video with comments disabled (API reason
     "commentsDisabled") is skipped and appended to `disabled`; any other API failure
-    (quotaExceeded, forbidden, ...) is raised rather than read as "no comments"."""
+    (quotaExceeded, forbidden, ...) is raised rather than read as "no comments".
+
+    With `before` (a timezone-aware cutoff), for backtests and dated snapshots (#16): only comments
+    published strictly before it are returned, and ordering is forced to "time", because "relevance"
+    ranks by today's likes and replies, so which comments fit in the page cap would itself use
+    post-cutoff information. Comments are paged newest first, so a video whose walk hits `max_pages`
+    may be missing pre-cutoff comments: it is appended to `incomplete`.
+
+    The API returns a comment's *current* text, so a comment posted before the cutoff but edited at or
+    after it (`updatedAt >= before`) carries post-cutoff text. Those are dropped and appended to
+    `edited` as {"videoId", "commentId", "publishedAt", "updatedAt"} so the exclusions can be reported.
+    """
     from urllib.error import HTTPError
     from run_ranker import get
+    if before is not None:
+        if before.tzinfo is None:
+            raise ValueError("before must be timezone-aware")
+        order = "time"
     out = []
     for vid in video_ids:
         token, pages = None, 0
-        while pages < max_pages:
+        while True:
+            if pages >= max_pages:
+                if incomplete is not None:
+                    incomplete.append(vid)
+                break
             try:
                 page = get("commentThreads", part="snippet", videoId=vid, maxResults=100, order=order,
                            textFormat="plainText", **({"pageToken": token} if token else {}))
@@ -78,9 +105,19 @@ def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relev
             pages += 1
             for th in page.get("items", []):
                 c = th["snippet"]["topLevelComment"]["snippet"]
+                if before is not None:
+                    if not (c.get("publishedAt") and _parse_ts(c["publishedAt"]) < before):
+                        continue
+                    updated = c.get("updatedAt") or c["publishedAt"]
+                    if _parse_ts(updated) >= before:            # text edited after the cutoff
+                        if edited is not None:
+                            edited.append({"videoId": vid, "commentId": th["id"],
+                                           "publishedAt": c["publishedAt"], "updatedAt": updated})
+                        continue
                 out.append({"videoId": vid, "commentId": th["id"], "text": c.get("textOriginal") or c.get("textDisplay", ""),
                             "author": (c.get("authorChannelId") or {}).get("value") or c.get("authorDisplayName", ""),
-                            "publishedAt": c.get("publishedAt"), "likeCount": c.get("likeCount", 0)})
+                            "publishedAt": c.get("publishedAt"), "updatedAt": c.get("updatedAt"),
+                            "likeCount": c.get("likeCount", 0)})
             token = page.get("nextPageToken")
             if not token:
                 break
@@ -212,8 +249,30 @@ class NLIClassifier:
         return (k1, s1) if s1 - s2 >= self.min_margin else ("neutral", s1)
 
 
-def get_classifier(name: str, **kw):
-    return {"lexicon": LexiconClassifier, "nli": NLIClassifier}[name](**kw)
+def get_classifier(name: str, candidates=None, **kw):
+    """`candidates` is the roster the lexicon uses to split clauses by target; NLI doesn't need it."""
+    if name == "lexicon":
+        return LexiconClassifier(candidates, **kw)
+    return {"nli": NLIClassifier}[name](**kw)
+
+
+# --------------------------------------------------------------------------- candidate rosters
+
+def roster(name: str):
+    """Candidate list by election: "2027" (live, candidate_ranker.DEFAULT_CANDIDATES) or "2022"
+    (backtest_2022.CANDIDATES_2022). Historical stance must use the historical roster end to end:
+    with the live list, a video about a 2022-only candidate (Pécresse) is skipped at fetch time and
+    its comments get no target."""
+    if name == "2027":
+        from candidate_ranker import DEFAULT_CANDIDATES
+        return DEFAULT_CANDIDATES
+    if name == "2022":
+        from backtest_2022 import CANDIDATES_2022
+        return CANDIDATES_2022
+    raise ValueError(f"unknown roster {name!r}; choose from {', '.join(ROSTERS)}")
+
+
+ROSTERS = ("2027", "2022")
 
 
 # --------------------------------------------------------------------------- aggregation
@@ -338,34 +397,63 @@ def _load(path):
     return data["videos"] if isinstance(data, dict) and "videos" in data else data
 
 
+def load_comments(path):
+    """A comments file: a plain list (live fetch) or {"before", "incomplete_videos", "comments"} (--before)."""
+    data = json.load(open(path, encoding="utf-8"))
+    return data["comments"] if isinstance(data, dict) and "comments" in data else data
+
+
+def _cutoff(value: str) -> datetime:
+    t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if t.tzinfo is None:
+        raise argparse.ArgumentTypeError("--before needs a timezone, e.g. 2022-04-08T22:00:00Z")
+    return t
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Comment stance towards candidates")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    f = sub.add_parser("fetch"); f.add_argument("--videos", required=True); f.add_argument("--out", default="comments.json")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--candidates", choices=ROSTERS, default="2027",
+                        help="candidate roster for attribution and targets (default 2027; use 2022 for the backtest)")
+    f = sub.add_parser("fetch", parents=[common]); f.add_argument("--videos", required=True); f.add_argument("--out", default="comments.json")
     f.add_argument("--max-pages", type=int, default=3, help="per video, 100 comments per page")
-    c = sub.add_parser("classify"); c.add_argument("--videos", required=True); c.add_argument("--comments", required=True)
+    f.add_argument("--before", type=_cutoff, metavar="ISO_TIME",
+                   help="keep only comments published before this time (timezone required); pages "
+                        "newest first and flags videos whose walk hit --max-pages before reaching it")
+    c = sub.add_parser("classify", parents=[common]); c.add_argument("--videos", required=True); c.add_argument("--comments", required=True)
     c.add_argument("--backend", default="lexicon", choices=("lexicon", "nli")); c.add_argument("--out", default="stance.json")
-    e = sub.add_parser("export-sample"); e.add_argument("--videos", required=True); e.add_argument("--comments", required=True)
+    e = sub.add_parser("export-sample", parents=[common]); e.add_argument("--videos", required=True); e.add_argument("--comments", required=True)
     e.add_argument("--n", type=int, default=300); e.add_argument("--out", default="label_me.csv")
-    v = sub.add_parser("evaluate"); v.add_argument("--labels", required=True)
+    v = sub.add_parser("evaluate", parents=[common]); v.add_argument("--labels", required=True)
     v.add_argument("--backend", default="lexicon", choices=("lexicon", "nli"))
     args = ap.parse_args(argv)
+    candidates = roster(args.candidates)
+    ranker = CandidateRanker(candidates)
 
     if args.cmd == "fetch":
         import os
         if "YOUTUBE_API_KEY" not in os.environ:
             sys.exit("set YOUTUBE_API_KEY first")
-        ranker = CandidateRanker()
         ids = [x["id"] for x in _load(args.videos) if ranker.attribution(x["snippet"])]
         disabled: list[str] = []
-        comments = fetch_comments(ids, args.max_pages, disabled=disabled)
-        json.dump(comments, open(args.out, "w", encoding="utf-8"), ensure_ascii=False)
+        incomplete: list[str] = []
+        edited: list[dict] = []
+        comments = fetch_comments(ids, args.max_pages, disabled=disabled, before=args.before,
+                                  incomplete=incomplete, edited=edited)
+        payload = comments if args.before is None else {
+            "before": args.before.isoformat(), "max_pages": args.max_pages, "candidates": args.candidates,
+            "incomplete_videos": incomplete, "edited_after_cutoff": edited, "comments": comments}
+        json.dump(payload, open(args.out, "w", encoding="utf-8"), ensure_ascii=False)
         print(f"{len(comments)} comments from {len(ids)} videos → {args.out}"
-              f"{f' ({len(disabled)} with comments disabled)' if disabled else ''}", file=sys.stderr)
+              f"{f' ({len(disabled)} with comments disabled)' if disabled else ''}"
+              f"{f'; {len(incomplete)} videos hit --max-pages before reaching the cutoff' if args.before and incomplete else ''}"
+              f"{f'; {len(edited)} pre-cutoff comments dropped because they were edited after it' if edited else ''}",
+              file=sys.stderr)
     elif args.cmd == "classify":
-        clf = get_classifier(args.backend)
-        result = aggregate(label_comments(_load(args.videos), json.load(open(args.comments, encoding="utf-8")), clf))
-        json.dump({"_backend": clf.name, "candidates": result}, open(args.out, "w", encoding="utf-8"),
+        clf = get_classifier(args.backend, candidates=candidates)
+        result = aggregate(label_comments(_load(args.videos), load_comments(args.comments), clf, ranker))
+        json.dump({"_backend": clf.name, "_candidates": args.candidates, "candidates": result}, open(args.out, "w", encoding="utf-8"),
                   ensure_ascii=False, indent=2)
         print(f"{'candidate':<26} {'authors':>7} {'support':>8} {'oppose':>7} {'support share (95% CI)':>24}")
         for name, r in result.items():
@@ -373,10 +461,10 @@ def main(argv=None):
                 f"{r['support_share']*100:4.0f} % [{r['support_share_ci95'][0]*100:.0f}–{r['support_share_ci95'][1]*100:.0f}]")
             print(f"{name:<26} {r['authors']:7} {r['support']:8} {r['oppose']:7} {ss:>24}")
     elif args.cmd == "export-sample":
-        n = export_sample(_load(args.videos), json.load(open(args.comments, encoding="utf-8")), args.n, args.out)
+        n = export_sample(_load(args.videos), load_comments(args.comments), args.n, args.out, ranker=ranker)
         print(f"{n} rows → {args.out}; fill the label column with support / oppose / neutral", file=sys.stderr)
     else:
-        r = evaluate_labels(args.labels, get_classifier(args.backend))
+        r = evaluate_labels(args.labels, get_classifier(args.backend, candidates=candidates))
         print(json.dumps(r, indent=2, ensure_ascii=False))
 
 

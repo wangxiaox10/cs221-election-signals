@@ -89,41 +89,67 @@ def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
-def collect(out: str, max_upload_pages: int, max_comment_pages: int):
+def search_video_ids(channel_id: str, max_pages: int):
+    """Search the historical window directly. A remaining page token indicates partial coverage."""
+    from run_ranker import get
+    ids, token, pages = {}, None, 0
+    while pages < max_pages:
+        page = get("search", part="snippet", type="video", channelId=channel_id,
+                   q="présidentielle", publishedAfter=START.isoformat(),
+                   publishedBefore=CUTOFF.isoformat(), maxResults=50,
+                   **({"pageToken": token} if token else {}))
+        pages += 1
+        for item in page.get("items", []):
+            ids[item["id"]["videoId"]] = None
+        token = page.get("nextPageToken")
+        if not token:
+            break
+    return list(ids), not token, pages
+
+
+def collect(out: str, max_upload_pages: int, max_comment_pages: int, *,
+            discovery: str = "uploads", max_search_pages: int = 2, channels=None):
     from run_ranker import fetch_videos, get, resolve_channel     # same API helpers as the live collector
     ranker = CandidateRanker(CANDIDATES_2022, backtest_config())
-    videos, used = [], {"playlistItems": 0, "videos": 0, "commentThreads": 0}
-    for handle, expected in PANEL_2022.items():
-        resolved = resolve_channel(handle, expected)
+    videos, used = [], {"playlistItems": 0, "search": 0, "videos": 0, "commentThreads": 0}
+    coverage = []
+    for handle in dict.fromkeys(channels or PANEL_2022):
+        expected = PANEL_2022[handle]
+        resolved = resolve_channel(handle, expected, include_id=discovery == "search")
         if not resolved:
+            coverage.append({"channel": handle, "status": "unresolved"})
             continue
-        title, playlist = resolved
-        ids, token, pages, reached = [], None, 0, False
-        while pages < max_upload_pages:
-            page = get("playlistItems", part="contentDetails", playlistId=playlist, maxResults=50,
-                       **({"pageToken": token} if token else {}))
-            pages += 1
-            for it in page.get("items", []):
-                ts = it["contentDetails"].get("videoPublishedAt")
-                if not ts:
-                    continue
-                t = _parse(ts)
-                if t < START:
+        title, playlist, *channel_id = resolved
+        if discovery == "search":
+            ids, reached, pages = search_video_ids(channel_id[0], max_search_pages)
+            used["search"] += pages
+        else:
+            ids, token, pages, reached = [], None, 0, False
+            while pages < max_upload_pages:
+                page = get("playlistItems", part="contentDetails", playlistId=playlist, maxResults=50,
+                           **({"pageToken": token} if token else {}))
+                pages += 1
+                for it in page.get("items", []):
+                    ts = it["contentDetails"].get("videoPublishedAt")
+                    if not ts:
+                        continue
+                    t = _parse(ts)
+                    if t < START:
+                        reached = True
+                        break
+                    if t < CUTOFF:
+                        ids.append(it["contentDetails"]["videoId"])
+                token = page.get("nextPageToken")
+                if reached or not token:
                     reached = True
                     break
-                if t < CUTOFF:
-                    ids.append(it["contentDetails"]["videoId"])
-            token = page.get("nextPageToken")
-            if reached or not token:
-                reached = True
-                break
-        used["playlistItems"] += pages
+            used["playlistItems"] += pages
         vids = fetch_videos(ids)
         used["videos"] += -(-len(ids) // 50)
         matched = 0
         for v in vids:
-            if not ranker.attribution(v["snippet"]):
-                continue                                # only spend comment quota on relevant videos
+            if not in_window(v) or not ranker.attribution(v["snippet"]):
+                continue                                # only spend comment quota on in-window candidate videos
             n, authors, complete, calls = count_comments_before(v["id"], CUTOFF, max_comment_pages)
             used["commentThreads"] += calls
             v["statistics"][REACH_FIELD] = n
@@ -131,11 +157,15 @@ def collect(out: str, max_upload_pages: int, max_comment_pages: int):
             v["statistics"]["preCutoffComplete"] = complete
             videos.append(v)
             matched += 1
-        print(f"  {handle:<20} {len(ids):5} videos in window, {matched} about candidates"
-              f"{'' if reached else '  (upload page cap reached before 2022)'}", file=sys.stderr)
-    json.dump({"collected_at": datetime.now(timezone.utc).isoformat(), "cutoff": CUTOFF.isoformat(),
-               "start": START.isoformat(), "quota_calls": used, "videos": videos},
-              open(out, "w", encoding="utf-8"), ensure_ascii=False)
+        status = ("search_page_cap" if discovery == "search" else "upload_page_cap") if not reached else "complete"
+        coverage.append({"channel": handle, "status": status, "pages": pages,
+                         "discovered": len(ids), "candidate_videos": matched})
+        print(f"  {handle:<20} {len(ids):5} video IDs, {matched} in-window candidate videos "
+              f"({pages} {discovery} pages; {status})", file=sys.stderr)
+    with open(out, "w", encoding="utf-8") as stream:
+        json.dump({"collected_at": datetime.now(timezone.utc).isoformat(), "cutoff": CUTOFF.isoformat(),
+                   "start": START.isoformat(), "discovery": discovery, "coverage": coverage,
+                   "quota_calls": used, "videos": videos}, stream, ensure_ascii=False)
     print(f"saved {len(videos)} videos → {out}; API calls {used}", file=sys.stderr)
 
 
@@ -201,8 +231,23 @@ def fit_alpha(scores: np.ndarray, target: np.ndarray, alphas=np.linspace(0.2, 3.
     return float(min(alphas, key=lambda a: np.mean(np.abs(_shares(scores, a) * 100 - target))))
 
 
+def is_capped(video: dict) -> bool:
+    """The comment walk hit the page cap before reaching the cutoff: its pre-cutoff count is a lower bound."""
+    return video.get("statistics", {}).get("preCutoffComplete") is False
+
+
 def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, float] = OFFICIAL_2022,
-             n_bootstrap: int = 300, start: datetime = START, cutoff: datetime = CUTOFF) -> dict:
+             n_bootstrap: int = 300, start: datetime = START, cutoff: datetime = CUTOFF,
+             include_capped: bool = False, sensitivity: bool = True) -> dict:
+    """Score polls, YouTube, a 50/50 blend and equal shares against the result.
+
+    Videos whose comment walk hit the page cap are excluded by default (#15): comments are paged
+    newest first, so the videos still commented after the vote are the ones whose pre-cutoff counts
+    get truncated, a bias that tracks later popularity. `include_capped=True` keeps them as lower
+    bounds. Neither choice is unbiased (excluding also removes those videos from a candidate's summed
+    attention), so with `sensitivity` the other choice is scored too and reported under "sensitivity":
+    a conclusion that flips between the two isn't robust.
+    """
     # The field is fixed by the polls and the result, before looking at YouTube: a candidate no video
     # mentions stays in every comparison with zero attention instead of silently leaving the table
     # (which would renormalise everyone else's official share).
@@ -214,6 +259,21 @@ def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, fl
     if not kept:
         raise ValueError(f"no video published in [{start.isoformat()}, {cutoff.isoformat()})")
     ranker = CandidateRanker(CANDIDATES_2022, backtest_config(n_bootstrap=n_bootstrap))
+    capped = [v for v in kept if is_capped(v)]
+    scored = kept if include_capped else [v for v in kept if not is_capped(v)]
+    capped_info = {
+        "capped_policy": "included" if include_capped else "excluded",
+        "excluded_capped": 0 if include_capped else len(capped),
+        "excluded_capped_by_candidate": {} if include_capped else {
+            n: sum(1 for v in capped if n in ranker.attribution(v["snippet"])) for n in names
+            if any(n in ranker.attribution(v["snippet"]) for v in capped)},
+    }
+    other = None
+    if sensitivity and capped:
+        alt = evaluate(videos, polls, official, n_bootstrap, start, cutoff,
+                       include_capped=not include_capped, sensitivity=False)
+        other = {"include_capped": not include_capped, "youtube_status": alt["youtube_status"],
+                 "mae": alt["mae"], "n_videos": alt["n_videos"]}
 
     def renorm(d):
         s = sum(d[n] for n in names)
@@ -223,15 +283,17 @@ def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, fl
 
     # Usable attention = pre-cutoff comments on in-window videos about a candidate. With none (e.g.
     # the comment page budget ran out before reaching 2022), there is no YouTube forecast to score.
-    about = [v for v in kept if ranker.attribution(v["snippet"])]
+    about = [v for v in scored if ranker.attribution(v["snippet"])]
     usable = sum(float(v.get("statistics", {}).get(REACH_FIELD) or 0) for v in about)
-    incomplete = sum(1 for v in kept if v.get("statistics", {}).get("preCutoffComplete") is False)
-    rows = ranker.video_table(kept, now=cutoff) if usable > 0 else []
-    ranking = {r["candidate"]: r for r in ranker.rank(kept, now=cutoff, rows=rows)} if rows else {}
+    incomplete = len(capped)
+    rows = ranker.video_table(scored, now=cutoff) if usable > 0 else []
+    ranking = {r["candidate"]: r for r in ranker.rank(scored, now=cutoff, rows=rows)} if rows else {}
     scores = np.array([ranking[n]["score"] if n in ranking else 0.0 for n in names])
     if usable <= 0 or scores.sum() <= 0:
-        reason = (f"no pre-cutoff comments on the {len(about)} in-window videos about candidates"
-                  + (f" ({incomplete} comment counts hit the page cap before reaching the cutoff)" if incomplete else ""))
+        reason = (f"no pre-cutoff comments on the {len(about)} scored in-window videos about candidates"
+                  + (f" ({incomplete} comment counts hit the page cap before reaching the cutoff"
+                     + ("" if include_capped else "; they were excluded, --include-capped keeps them as lower bounds")
+                     + ")" if incomplete else ""))
         return {
             "youtube_status": "insufficient_data", "youtube_note": reason,
             "alpha_fitted_on_polls": None,
@@ -248,14 +310,11 @@ def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, fl
             "candidates_without_videos": [n for n in names
                                           if not any(n in ranker.attribution(v["snippet"]) for v in about)],
             "incomplete_comment_counts": incomplete,
+            **capped_info, "sensitivity": other,
         }
     # exponent fitted on the polls (known before the vote), never on the result
     alpha = fit_alpha(scores, np.array([poll[n] for n in names]))
     yt = dict(zip(names, _shares(scores, alpha) * 100))
-    def renorm(d):
-        s = sum(d[n] for n in names)
-        return {n: d[n] / s * 100 for n in names}
-    truth, poll = renorm(official), renorm(polls)
     blend = {n: (poll[n] + yt[n]) / 2 for n in names}
     poll_err = [truth[n] - poll[n] for n in names]
     yt_dev = [yt[n] - poll[n] for n in names]
@@ -276,6 +335,7 @@ def evaluate(videos: list[dict], polls: dict[str, float], official: dict[str, fl
         "dropped_outside_window": len(videos) - len(kept),
         "candidates_without_videos": [n for n in names if n not in ranking],
         "incomplete_comment_counts": incomplete,
+        **capped_info, "sensitivity": other,
     }
 
 
@@ -290,8 +350,13 @@ def print_evaluation(ev: dict):
         print(f"  ({ev['dropped_outside_window']} videos published outside the campaign window were ignored)")
     if ok and ev["candidates_without_videos"]:
         print(f"  (no video about {', '.join(ev['candidates_without_videos'])}: zero YouTube attention)")
-    if ok and ev["incomplete_comment_counts"]:
-        print(f"  ({ev['incomplete_comment_counts']} videos hit the comment page cap: their counts are lower bounds)")
+    if ev["incomplete_comment_counts"]:
+        if ev.get("capped_policy") == "included":
+            print(f"  ({ev['incomplete_comment_counts']} videos hit the comment page cap: their counts are lower bounds)")
+        else:
+            by = ", ".join(f"{n} {k}" for n, k in ev.get("excluded_capped_by_candidate", {}).items())
+            print(f"  ({ev['incomplete_comment_counts']} videos hit the comment page cap and were excluded"
+                  f"{f': {by}' if by else ''}; --include-capped keeps them as lower bounds)")
 
     def cell(v, w):
         return f"{'n/a':>{w}}" if v is None else f"{v:{w}.2f}"
@@ -309,6 +374,12 @@ def print_evaluation(ev: dict):
         print(f"\nmean absolute error (points): polls {m['polls']:.2f} · uniform {m['uniform']:.2f} "
               f"· youtube n/a · blend n/a")
         print(f"rank correlation with result: polls {rc['polls']:.2f} · youtube n/a")
+    alt = ev.get("sensitivity")
+    if alt:
+        label = "including" if alt["include_capped"] else "excluding"
+        y = alt["mae"]["youtube"]
+        print(f"sensitivity, {label} capped videos: youtube MAE "
+              f"{'n/a' if y is None else f'{y:.2f}'} ({alt['n_videos']} videos)")
 
 
 def main(argv=None):
@@ -316,18 +387,26 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("collect", help="fetch 2022 videos and pre-vote comment counts (needs YOUTUBE_API_KEY)")
     c.add_argument("--out", default="backtest_2022_videos.json")
+    c.add_argument("--discovery", choices=("uploads", "search"), default="uploads",
+                   help="uploads walks the archive; search queries presidential videos directly in the historical window")
+    c.add_argument("--channel", action="append", choices=PANEL_2022, help="repeat to use a subset of channels")
+    c.add_argument("--max-search-pages", type=int, choices=range(1, 8), default=2, metavar="1-7",
+                   help="maximum search pages per channel (each page uses one search call)")
     c.add_argument("--max-upload-pages", type=int, default=3000, help="per channel, 50 uploads per page")
     c.add_argument("--max-comment-pages", type=int, default=30, help="per video, 100 comments per page")
     e = sub.add_parser("evaluate", help="compare YouTube, polls and the official result")
     e.add_argument("--load", required=True)
     e.add_argument("--polls", default="polls_2022.json")
     e.add_argument("--json", help="also write the evaluation to this file")
+    e.add_argument("--include-capped", action="store_true",
+                   help="score videos whose comment count hit the page cap (lower bounds); excluded by default")
     args = ap.parse_args(argv)
 
     if args.cmd == "collect":
         if "YOUTUBE_API_KEY" not in os.environ:
             sys.exit("set YOUTUBE_API_KEY first")
-        collect(args.out, args.max_upload_pages, args.max_comment_pages)
+        collect(args.out, args.max_upload_pages, args.max_comment_pages,
+                discovery=args.discovery, max_search_pages=args.max_search_pages, channels=args.channel)
         return
     data = json.load(open(args.load, encoding="utf-8"))
     videos = data["videos"] if isinstance(data, dict) else data
@@ -335,7 +414,7 @@ def main(argv=None):
     polls = load_polls(args.polls)
     if not polls:
         sys.exit(f"{args.polls} has no poll figures")
-    ev = evaluate(videos, polls)
+    ev = evaluate(videos, polls, include_capped=args.include_capped)
     print_evaluation(ev)
     if args.json:
         json.dump(ev, open(args.json, "w", encoding="utf-8"), ensure_ascii=False, indent=2)

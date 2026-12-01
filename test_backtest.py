@@ -168,7 +168,7 @@ def test_zero_precutoff_comments_is_insufficient_data():
         v["statistics"]["preCutoffComplete"] = False
     with warnings.catch_warnings():
         warnings.simplefilter("error")                       # no divide-by-zero RuntimeWarning
-        ev = bt.evaluate(vids, polls, n_bootstrap=20)
+        ev = bt.evaluate(vids, polls, n_bootstrap=20, include_capped=True)
     assert ev["youtube_status"] == "insufficient_data" and "page cap" in ev["youtube_note"]
     assert ev["mae"]["youtube"] is None and ev["mae"]["blend"] is None
     assert ev["rank_corr_with_result"]["youtube"] is None and ev["youtube_points_at_poll_error"] is None
@@ -188,16 +188,103 @@ def test_zero_precutoff_comments_is_insufficient_data():
     data, res = os.path.join(d, "v.json"), os.path.join(d, "ev.json")
     json.dump({"videos": vids}, open(data, "w", encoding="utf-8"))
     with redirect_stdout(io.StringIO()):
-        bt.main(["evaluate", "--load", data, "--polls", "polls_2022.json", "--json", res])
+        bt.main(["evaluate", "--load", data, "--polls", "polls_2022.json", "--json", res, "--include-capped"])
     written = json.load(open(res, encoding="utf-8"), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
     assert written["youtube_status"] == "insufficient_data" and written["mae"]["blend"] is None
     # some comments on some videos is enough: the forecast is produced
     vids[0]["statistics"][bt.REACH_FIELD] = 3
-    assert bt.evaluate(vids, polls, n_bootstrap=20)["youtube_status"] == "ok"
+    assert bt.evaluate(vids, polls, n_bootstrap=20, include_capped=True)["youtube_status"] == "ok"
+    # by default capped counts are excluded (#15): every video here is capped, so nothing is scored
+    default = bt.evaluate(vids, polls, n_bootstrap=20)
+    assert default["youtube_status"] == "insufficient_data" and default["excluded_capped"] == len(vids)
+    assert "--include-capped" in default["youtube_note"]
+
+
+def test_capped_counts_are_excluded_by_default():
+    """#15: a lower-bound count must not be scored as exact unless asked, and both choices are reported."""
+    import io
+    from contextlib import redirect_stdout
+    polls = run_ranker.load_polls("polls_2022.json")
+    vids = _fixture()
+    clean = bt.evaluate(vids, polls, n_bootstrap=20)
+    assert clean["excluded_capped"] == 0 and clean["sensitivity"] is None
+    capped_ids = set()
+    for v in vids:
+        if "Mélenchon" in v["snippet"]["title"] and len(capped_ids) < 4:
+            v["statistics"]["preCutoffComplete"] = False
+            v["statistics"][bt.REACH_FIELD] = 1             # truncated: far below its real count
+            capped_ids.add(v["id"])
+    ev = bt.evaluate(vids, polls, n_bootstrap=20)
+    assert ev["capped_policy"] == "excluded" and ev["excluded_capped"] == 4
+    assert ev["excluded_capped_by_candidate"] == {"Jean-Luc Mélenchon": 4}
+    assert ev["n_videos"] == len(vids) - 4
+    assert ev["incomplete_comment_counts"] == 4
+    # the sensitivity run includes them, and the policies differ
+    assert ev["sensitivity"]["include_capped"] is True and ev["sensitivity"]["n_videos"] == len(vids)
+    inc = bt.evaluate(vids, polls, n_bootstrap=20, include_capped=True)
+    assert inc["capped_policy"] == "included" and inc["excluded_capped"] == 0 and inc["n_videos"] == len(vids)
+    assert inc["sensitivity"]["include_capped"] is False
+    assert inc["mae"]["youtube"] == ev["sensitivity"]["mae"]["youtube"]
+    # neither choice is neutral: excluding drops Mélenchon videos from his summed attention, including
+    # scores truncated counts. The two results differ, which is why both are reported.
+    mel = lambda e: next(r for r in e["table"] if r["candidate"] == "Jean-Luc Mélenchon")["youtube"]
+    assert mel(inc) != mel(ev)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        bt.print_evaluation(ev)
+    assert "were excluded" in out.getvalue() and "sensitivity, including capped videos" in out.getvalue()
+
+
+def test_dedup_uses_time_correct_reach():
+    """#14: of two copies of a clip, keep the one with more pre-cutoff comments, not more views today."""
+    ranker = bt.CandidateRanker(bt.CANDIDATES_2022, bt.backtest_config())
+    t = (bt.CUTOFF - timedelta(days=2)).isoformat().replace("+00:00", "Z")
+
+    def copy(i, views, comments):
+        return {"id": i, "snippet": {"title": "Zemmour au Trocadéro", "channelTitle": "BFMTV", "tags": [],
+                                     "description": "", "publishedAt": t},
+                "statistics": {"viewCount": str(views), bt.REACH_FIELD: comments}}
+    viral_later = copy("later", 5_000_000, 10)     # most views today, few comments before the vote
+    big_then = copy("then", 20_000, 900)
+    assert [v["id"] for v in ranker.dedup([viral_later, big_then])] == ["then"]
+    assert [v["id"] for v in ranker.dedup([big_then, viral_later])] == ["then"]
+    # the live ranker still uses views
+    live = bt.CandidateRanker(bt.CANDIDATES_2022)
+    assert [v["id"] for v in live.dedup([big_then, viral_later])] == ["later"]
+    # ties: earliest upload, then id, independent of input order
+    a, b = copy("b", 1, 5), copy("a", 1, 5)
+    assert [v["id"] for v in ranker.dedup([a, b])] == [v["id"] for v in ranker.dedup([b, a])] == ["a"]
+
+
+def test_search_video_ids_uses_historical_window():
+    calls = []
+    pages = iter([
+        {"items": [{"id": {"videoId": "one"}}], "nextPageToken": "next"},
+        {"items": [{"id": {"videoId": "one"}}, {"id": {"videoId": "two"}}], "nextPageToken": "more"},
+    ])
+
+    def get(endpoint, **params):
+        calls.append((endpoint, params))
+        return next(pages)
+
+    original = run_ranker.get
+    run_ranker.get = get
+    try:
+        assert bt.search_video_ids("UCsample", 2) == (["one", "two"], False, 2)
+        assert calls[0] == ("search", dict(part="snippet", type="video", channelId="UCsample",
+                                          q="présidentielle", publishedAfter=bt.START.isoformat(),
+                                          publishedBefore=bt.CUTOFF.isoformat(), maxResults=50))
+        assert calls[1][1]["pageToken"] == "next"
+        run_ranker.get = lambda *_args, **_kwargs: {"items": []}
+        assert bt.search_video_ids("UCsample", 2) == ([], True, 1)
+    finally:
+        run_ranker.get = original
 
 
 if __name__ == "__main__":
+    test_search_video_ids_uses_historical_window()
     test_candidates_cover_the_field(); test_uses_precutoff_comments_not_views()
     test_count_comments_before(); test_cli_evaluate()
     test_field_is_fixed_when_a_candidate_has_no_videos(); test_evaluate_enforces_publication_window()
-    test_comments_disabled_vs_api_failures(); test_zero_precutoff_comments_is_insufficient_data(); print("\nall backtest tests passed")
+    test_comments_disabled_vs_api_failures(); test_zero_precutoff_comments_is_insufficient_data()
+    test_capped_counts_are_excluded_by_default(); test_dedup_uses_time_correct_reach(); print("\nall backtest tests passed")

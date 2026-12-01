@@ -296,17 +296,19 @@ function drawTable(){
 function drawStance(host){
   host.innerHTML=''; host.appendChild($(`<div class="legend"><span><i style="background:var(--pos)"></i>Soutien</span><span><i style="background:var(--mid)"></i>Neutre</span><span><i style="background:var(--neg)"></i>Critique</span></div>`));
   const order = R.map(r=>r.candidate).filter(n=>ST.candidates[n]).concat(Object.keys(ST.candidates).filter(n=>!R.some(r=>r.candidate===n)));
-  const W = host.clientWidth, rowH = 28, L = Math.min(170, W*0.38), Rm = 64, T = 4, H = T + order.length*rowH + 6;
+  const W = host.clientWidth, compact = W < 560, rowH = 28, L = Math.min(170, W*0.37), Rm = compact ? 70 : 168, T = 4, H = T + order.length*rowH + 6;
   const svg = el('svg',{width:W,height:H},host), bw = W - L - Rm;
   order.forEach((n,i)=>{ const r = ST.candidates[n], y = T + i*rowH, tot = r.authors || 1;
     txt(svg, L-8, y+rowH/2+4, n, {'text-anchor':'end', class:'lbl'});
     let x = L; [['support','--pos'],['neutral','--mid'],['oppose','--neg']].forEach(([k,c],j)=>{ const w = bw * r[k] / tot;
       if (w > 0) el('rect',{x:x+(j?1:0), y:y+7, width:Math.max(0,w-(j?1:0)), height:rowH-14, rx:3, fill:`var(${c})`},svg); x += w; });
-    txt(svg, L+bw+6, y+rowH/2+4, r.support_share==null ? '—' : fmt(r.support_share*100,0)+' %', {class:'lbl'});
+    // label = exactly what the bar shows: support and criticism as shares of all commenters, neutrals included
+    const ps = 100*r.support/tot, po = 100*r.oppose/tot;
+    txt(svg, L+bw+6, y+rowH/2+4, !r.authors ? '—' : compact ? `${fmt(ps,0)} / ${fmt(po,0)} %` : `${fmt(ps,0)} % pour · ${fmt(po,0)} % contre`, {class:'lbl'});
     const hit = el('rect',{x:0,y,width:W,height:rowH,fill:'transparent'},svg);
-    hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(n)}</b>${r.authors} commentateurs · ${r.comments} commentaires<br>Soutien ${r.support} · neutre ${r.neutral} · critique ${r.oppose}<br>Part de soutien (hors neutres) ${r.support_share==null?'—':fmt(r.support_share*100,0)+' %'}${r.support_share==null?'':` [${fmt(r.support_share_ci95[0]*100,0)} ; ${fmt(r.support_share_ci95[1]*100,0)}]`}`));
+    hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(n)}</b>${r.authors} commentateurs · ${r.comments} commentaires<br>Soutien ${r.support} (${fmt(ps,0)} %) · neutre ${r.neutral} (${fmt(100*r.neutral/tot,0)} %) · critique ${r.oppose} (${fmt(po,0)} %)<br>Part de soutien hors neutres ${r.support_share==null?'—':fmt(r.support_share*100,0)+' %'}${r.support_share==null?'':` [${fmt(r.support_share_ci95[0]*100,0)} ; ${fmt(r.support_share_ci95[1]*100,0)}]`}`));
     hit.addEventListener('mouseleave',hideTip); });
-  host.appendChild($(`<p class="sub" style="margin-top:6px">Le pourcentage à droite est la part de soutien parmi les avis exprimés (soutien + critique).</p>`));
+  host.appendChild($(`<p class="sub" style="margin-top:6px">Barres et chiffres : part de <b>tous</b> les commentateurs uniques, neutres compris (${compact ? 'pour / contre' : 'pour · contre'}). Le classement par soutien ci-dessous exclut les neutres : soutien ÷ (soutien + critique).</p>`));
 }
 
 function drawEstimate(host){

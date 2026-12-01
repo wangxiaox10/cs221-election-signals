@@ -173,9 +173,14 @@ class CandidateRanker:
 
     # ---- step 6
     def dedup(self, videos: list[dict]) -> list[dict]:
+        """Drop near-duplicates (same title within dedup_window_days), keeping the copy with the most
+        reach. Reach is `cfg.reach_field`, never viewCount unless that is the reach field: in a backtest
+        today's view counts include post-cutoff traffic (#14). Ties go to the earliest upload, then id."""
         best: dict[str, dict] = {}
         out = []
-        for v in sorted(videos, key=lambda v: -_num(v.get("statistics", {}), "viewCount")):
+        reach = self.cfg.reach_field
+        for v in sorted(videos, key=lambda v: (-_num(v.get("statistics", {}), reach),
+                                               v["snippet"]["publishedAt"], str(v.get("id")))):
             key = re.sub(r"[^a-z0-9 ]", "", normalize(v["snippet"].get("title", "")))[:80]
             t = _parse_time(v["snippet"]["publishedAt"])
             prev = best.get(key)
