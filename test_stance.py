@@ -199,6 +199,101 @@ def test_fetch_comments_before_cutoff():
         run_ranker.get = original
 
 
+def test_fetch_before_drops_comments_edited_after_cutoff():
+    """PR #20 review: a comment posted before the cutoff but edited after it has post-cutoff text."""
+    from datetime import datetime, timezone
+    import run_ranker
+    cutoff = datetime(2022, 4, 8, 22, tzinfo=timezone.utc)
+
+    def item(i, published, updated):
+        return {"id": f"t{i}", "snippet": {"topLevelComment": {"snippet": {
+            "textOriginal": f"texte {i}", "authorChannelId": {"value": f"a{i}"},
+            "publishedAt": published, "updatedAt": updated}}}}
+    page = {"items": [
+        item(1, "2022-04-08T10:00:00Z", "2022-04-10T09:00:00Z"),   # edited two days after the cutoff
+        item(2, "2022-04-08T10:00:00Z", "2022-04-08T22:00:00Z"),   # edited exactly at the cutoff
+        item(3, "2022-04-08T10:00:00Z", "2022-04-08T21:00:00Z"),   # edited before the cutoff: kept
+        item(4, "2022-04-01T10:00:00Z", "2022-04-01T10:00:00Z"),   # never edited: kept
+    ]}
+    original = run_ranker.get
+    try:
+        run_ranker.get = lambda endpoint, **params: page
+        edited = []
+        out = stance.fetch_comments(["v"], before=cutoff, edited=edited)
+        assert [c["commentId"] for c in out] == ["t3", "t4"]
+        assert [e["commentId"] for e in edited] == ["t1", "t2"]
+        assert edited[0] == {"videoId": "v", "commentId": "t1", "publishedAt": "2022-04-08T10:00:00Z",
+                             "updatedAt": "2022-04-10T09:00:00Z"}
+        # live fetches (no cutoff) keep edited comments, as before
+        assert len(stance.fetch_comments(["v"])) == 4
+    finally:
+        run_ranker.get = original
+
+
+def test_historical_roster_survives_the_whole_workflow():
+    """PR #20 review: a 2022-only candidate (Pécresse) must survive fetch, classify and export-sample."""
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    import run_ranker
+    d = tempfile.mkdtemp()
+    vids = os.path.join(d, "v.json"); comments = os.path.join(d, "c.json")
+    res = os.path.join(d, "s.json"); sample = os.path.join(d, "label.csv")
+    json.dump([{"id": "vp", "snippet": {"title": "Valérie Pécresse en meeting", "publishedAt": "2022-03-20T18:00:00Z"}}],
+              open(vids, "w", encoding="utf-8"))
+    page = {"items": [{"id": f"t{i}", "snippet": {"topLevelComment": {"snippet": {
+        "textOriginal": text, "authorChannelId": {"value": f"a{i}"},
+        "publishedAt": "2022-03-21T10:00:00Z", "updatedAt": "2022-03-21T10:00:00Z"}}}}
+        for i, text in enumerate(["Bravo Pécresse, excellente", "Pécresse est une catastrophe, Zemmour bravo"])]}
+    requested = []
+
+    def get(endpoint, **params):
+        requested.append(params["videoId"])
+        return page
+    original, had_key = run_ranker.get, "YOUTUBE_API_KEY" in os.environ
+    os.environ.setdefault("YOUTUBE_API_KEY", "test")
+    try:
+        run_ranker.get = get
+        cutoff = ["--before", "2022-04-08T22:00:00Z"]
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            # the live roster has no Pécresse: her video isn't even fetched
+            stance.main(["fetch", "--videos", vids, "--out", comments] + cutoff)
+            assert requested == [] and json.load(open(comments, encoding="utf-8"))["comments"] == []
+            # the 2022 roster carries her through every step
+            stance.main(["fetch", "--videos", vids, "--out", comments, "--candidates", "2022"] + cutoff)
+            assert requested == ["vp"]
+            assert json.load(open(comments, encoding="utf-8"))["candidates"] == "2022"
+            stance.main(["classify", "--videos", vids, "--comments", comments, "--candidates", "2022", "--out", res])
+            stance.main(["export-sample", "--videos", vids, "--comments", comments, "--candidates", "2022",
+                         "--n", "10", "--out", sample])
+        out = json.load(open(res, encoding="utf-8"))
+        assert out["_candidates"] == "2022"
+        pecresse = out["candidates"]["Valérie Pécresse"]
+        # the lexicon splits clauses with the 2022 roster: support from a0, opposition from a1
+        assert (pecresse["support"], pecresse["oppose"]) == (1, 1)
+        assert out["candidates"]["Éric Zemmour"]["support"] == 1
+        rows = list(csv.DictReader(open(sample, encoding="utf-8-sig")))
+        assert {r["target"] for r in rows} == {"Valérie Pécresse", "Éric Zemmour"}
+        # evaluate uses the same roster for the lexicon's target clauses
+        for r in rows:
+            r["label"] = "oppose" if r["target"] == "Valérie Pécresse" and "catastrophe" in r["text"] else "support"
+        with open(sample, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            stance.main(["evaluate", "--labels", sample, "--candidates", "2022"])
+        assert json.loads(buf.getvalue())["accuracy"] == 1.0
+        assert stance.roster("2022") is not stance.roster("2027")
+        try:
+            stance.roster("2017")
+            raise AssertionError("unknown roster accepted")
+        except ValueError:
+            pass
+    finally:
+        run_ranker.get = original
+        if not had_key:
+            del os.environ["YOUTUBE_API_KEY"]
+
+
 def test_split_debate_has_no_fallback_target():
     # regression: an unnamed comment under an evenly split debate went to whichever candidate came first
     for attr in ({"Dominique de Villepin": 0.5, "Jean-Luc Mélenchon": 0.5},
@@ -320,6 +415,8 @@ if __name__ == "__main__":
     test_targets(); test_lexicon(); test_aggregate_unique_authors(); test_labelling_roundtrip(); test_cli_and_dashboard()
     test_fetch_comments_disabled_vs_api_failures()
     test_fetch_comments_before_cutoff()
+    test_fetch_before_drops_comments_edited_after_cutoff()
+    test_historical_roster_survives_the_whole_workflow()
     test_split_debate_has_no_fallback_target()
     test_lexicon_scores_only_the_target_clauses()
     test_support_ranking_flags_sparse_samples()
