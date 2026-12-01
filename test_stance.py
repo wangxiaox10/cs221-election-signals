@@ -101,6 +101,9 @@ def test_cli_and_dashboard():
         sys.argv = argv
     html = open(hp, encoding="utf-8").read()
     assert "Soutien ou critique" in html and '"support_share"' in html
+    # the bar labels are shares of all commenters, like the bars; the old note described another metric
+    assert "Le pourcentage à droite est la part de soutien" not in html
+    assert "neutres compris" in html and "% pour · ${fmt(po,0)} % contre" in html
 
 
 def _http_error(reason, code=403):
