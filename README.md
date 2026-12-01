@@ -122,6 +122,31 @@ python test_backtest.py
 - **No peeking at the result.** The exponent that maps YouTube scores to shares is fitted on the final polls, which were known before the vote. The comparison against the result reports mean absolute error for polls, YouTube, a 50/50 blend and equal shares, rank correlation, and whether YouTube's deviation from the polls points the same way as the polls' actual error. In 2022, polls under-estimated Mélenchon by about 4.5 points.
 - **Data.** Collected YouTube data is git-ignored: the API terms require it to be refreshed or deleted after 30 days.
 
+## Several elections, by bloc (#19)
+
+The 2022 backtest has one election and about 12 candidates: too few to show that YouTube improves on polls. This part reframes the question as **correcting the polls**, at the level of **political blocs**, over four elections and several dates.
+
+```powershell
+python elections.py check                                                     # registry sanity checks
+python elections.py blocs pres2022 --level coarse                             # official result per bloc
+python bloc_polls.py snapshot --election pres2022 --nsppolls --as-of 2022-03-10
+python bloc_polls.py samples --election pres2022 --nsppolls --out samples.csv
+python bloc_polls.py samples --election eu2024 --csv polls_eu2024.csv --out samples.csv --append
+python evaluate_cv.py --samples samples.csv --target A                        # leave-one-election-out
+python test_elections.py
+```
+
+- **Registry (`elections.py`).** It covers 2017 presidential, 2022 presidential, 2024 European, 2024 legislative and 2027. For each election it records the first-round date, the cutoff (start of the pre-vote silence), the campaign start and the official results with their source. Every candidate, list or nuance maps to a fine bloc (`lfi`, `greens`, `rn`, `reconquete`…), and each fine bloc to a coarse one (`left`, `centre`, `right`, `far_right`, `other`). Debatable placements are marked `choice:` in the file; this is the only place to change them. The 2024 legislative NFP only exists as the whole left, so cross-election work uses `--level coarse`.
+- **Partial results are flagged.** For 2024 only the main lists and nuances are entered. The remainder is stored as `_other`, and the election is marked `results_complete=False`. In those elections the `other` bloc gets no target, because it is a remainder, not a bloc. The smaller legislative nuances should come from the ministry's data.gouv.fr file; Wikipedia regroups nuances and gives different figures.
+- **Bloc poll averages (`bloc_polls.py`).** A snapshot as of T only counts polls known at T: fieldwork end + `--lag` days (2 by default), the conservative rule from #17. Each poll contributes the mean of its hypotheses' bloc shares, so no line-up is chosen by looking at who finally ran. Then the latest poll per institute is kept, weighted by recency × √sample. Names without a bloc count as `other` and are listed.
+- **Samples.** There is one row per election × bloc × date T. The dates are T−182, T−91, T−30 and T−7 days, and dates before the campaign are skipped rather than invented; for the 2024 legislative vote, which had a three-week campaign, only T−7 remains. Each row holds:
+  - `target_A`: result − poll, the poll error;
+  - `target_B`: poll in 14 days − poll now, the poll change; it is empty when T + 14 days falls after the silence;
+  - `momentum`: poll now − poll 14 days ago.
+  YouTube features (#19, next part) will be added as extra columns computed as of T.
+- **Evaluation (`evaluate_cv.py`).** It holds out one election at a time; samples from one election share its polling error, so random splits would leak it. Three models are compared on the same rows: `polls` (no correction), `momentum` (k × momentum) and `ridge` over the `--features` columns. The report gives MAE per held-out election and, for target B, direction accuracy. With fewer than two elections that have the target, it reports that there is nothing to cross-validate (exit code 3).
+- **Poll data still needed.** NSPPolls only covers 2022. 2017, the 2024 European and the 2024 legislative polls have to be entered from the Commission des sondages notices in the `polls.py` CSV format, into `polls_pres2017.csv`, `polls_eu2024.csv` and `polls_leg2024.csv`. These files are tracked by git; other CSVs are ignored. For a European list, the candidate is the head of the list; for the legislative polls, it is the nuance or alliance (`RN`, `UXD`, `UG`, `ENS`, `LR`…).
+
 ## Comment stance
 
 Attention isn't support: many comments criticise the candidate a video is about. `stance.py` measures each commenter's stance (support, oppose or neutral) *towards a named candidate*, which isn't the same as sentiment: a positive comment can praise the journalist who attacks the candidate.
