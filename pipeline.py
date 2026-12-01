@@ -78,6 +78,20 @@ def prune_runs(runs_dir: Path, keep_days: int, now: datetime, log) -> list[str]:
     return removed
 
 
+def make_console_safe():
+    """Never crash on a character the console can't show.
+
+    When output is redirected or captured on Windows, Python encodes stdout/stderr with the ANSI code
+    page (cp1252), which has no "──" and none of the non-Latin text the steps may print. Keep the
+    console's encoding but replace what it can't encode; run.log is always written in full UTF-8.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):   # replaced by a non-TextIOWrapper, or already closed
+            pass
+
+
 class Runner:
     def __init__(self, log_path: Path, env: dict[str, str]):
         self.log_file = open(log_path, "a", encoding="utf-8")
@@ -121,7 +135,8 @@ def latest_collection(runs_dir: Path, current: Path) -> Path | None:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Run the YouTube election analysis end to end and build the dashboard.")
+    make_console_safe()
+    ap =argparse.ArgumentParser(description="Run the YouTube election analysis end to end and build the dashboard.")
     ap.add_argument("--days", type=int, default=30, help="collection window in days (default 30)")
     ap.add_argument("--no-collect", action="store_true",
                     help="don't call the API; re-rank the most recent collection (or the repo's videos.json)")
