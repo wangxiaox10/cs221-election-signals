@@ -69,7 +69,15 @@ def bloc_average(polls: list[Poll], election: el.Election, as_of: date, window_d
 
     One value per poll (mean over its hypotheses), then the latest poll per institute, weighted by
     0.5 ** (age / half_life) * sqrt(sample). Returns None when no poll qualifies.
+
+    `as_of` must not be after `last_poll_day(election)`: a snapshot dated during the silence or after
+    the vote could count polls fielded after the cutoff (PR #21 review). `lag_days` can't be negative.
     """
+    if as_of > last_poll_day(election):
+        raise ValueError(f"{election.key}: as_of {as_of} is after the last day polls can be published "
+                         f"({last_poll_day(election)}); the silence starts {election.cutoff:%Y-%m-%d %H:%M} UTC")
+    if lag_days < 0:
+        raise ValueError("lag_days must be >= 0")
     since = as_of - timedelta(days=window_days)
     by_poll: dict[str, list[Poll]] = {}
     for p in polls:
@@ -113,8 +121,9 @@ def bloc_average(polls: list[Poll], election: el.Election, as_of: date, window_d
 
 def build_samples(election: el.Election, polls: list[Poll], offsets=OFFSETS, horizon_days: int = HORIZON,
                   level: str = "coarse", skipped: list | None = None, **avg_kw) -> list[dict]:
-    """Forecast samples for one election. Snapshots before the campaign or without polls are skipped
-    (and listed in `skipped`). target_B exists only when T + horizon is still before the silence."""
+    """Forecast samples for one election. Snapshots before the campaign, after the last poll day (the
+    day before the silence) or without polls are skipped and listed in `skipped`. target_B exists only
+    when T + horizon is still on or before the last poll day."""
     rows = []
     last = last_poll_day(election)
     result = election.result_blocs(level) if election.results else {}
@@ -123,6 +132,11 @@ def build_samples(election: el.Election, polls: list[Poll], offsets=OFFSETS, hor
         if t < election.campaign_start:
             if skipped is not None:
                 skipped.append({"days_before": offset, "as_of": t.isoformat(), "reason": "before the campaign"})
+            continue
+        if t > last:
+            if skipped is not None:
+                skipped.append({"days_before": offset, "as_of": t.isoformat(),
+                                "reason": f"after the last poll day ({last.isoformat()})"})
             continue
         now = bloc_average(polls, election, t, level=level, **avg_kw)
         if now is None:
@@ -181,7 +195,8 @@ def main(argv=None):
     src.add_argument("--csv", help="long-format poll CSV (polls.py CSV_COLUMNS)")
     common.add_argument("--level", choices=el.LEVELS, default="coarse")
     common.add_argument("--window", type=int, default=14, help="fieldwork lookback in days (default 14)")
-    common.add_argument("--lag", type=int, default=2, help="days from fieldwork end to publication (default 2)")
+    common.add_argument("--lag", type=int, default=2, choices=range(0, 31), metavar="0-30",
+                        help="days from fieldwork end to publication (default 2)")
     common.add_argument("--half-life", type=float, default=5.0)
     s = sub.add_parser("snapshot", parents=[common]); s.add_argument("--as-of", type=date.fromisoformat, required=True)
     m = sub.add_parser("samples", parents=[common])
@@ -194,6 +209,9 @@ def main(argv=None):
     polls = _load(args)
     kw = dict(window_days=args.window, lag_days=args.lag, half_life_days=args.half_life)
     if args.cmd == "snapshot":
+        if args.as_of > last_poll_day(election):
+            sys.exit(f"--as-of {args.as_of} is after {election.key}'s last poll day "
+                     f"({last_poll_day(election)}): polls can't be published during the silence")
         snap = bloc_average(polls, election, args.as_of, level=args.level, **kw)
         if snap is None:
             sys.exit(f"no poll known on {args.as_of} with fieldwork in the last {args.window} days")

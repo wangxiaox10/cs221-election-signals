@@ -141,6 +141,45 @@ def test_samples_cli_roundtrip():
     assert sum(r["days_before"] == "30" for r in rows) == 2 * sum(r["days_before"] == "7" for r in rows)
 
 
+def test_snapshot_dates_are_bounded_by_the_last_poll_day():
+    """PR #21 review: T itself must not fall after the last poll day, or a poll fielded during the
+    silence (here, the Saturday after the 2022 cutoff) leaks into a vote-day snapshot."""
+    import io
+    from contextlib import redirect_stderr
+    last = bp.last_poll_day(E22)
+    assert last == date(2022, 4, 8)                                    # Friday; silence from Saturday 00:00 Paris
+    saturday = date(2022, 4, 9)
+    leak = _poll("sat", "Ifop", saturday, {"Emmanuel Macron": 10, "Marine Le Pen": 90})
+    ok = _poll("fri", "Ipsos", last, {"Emmanuel Macron": 50, "Marine Le Pen": 50})
+    skipped = []
+    rows = bp.build_samples(E22, [leak, ok], offsets=(0, 1), lag_days=0, skipped=skipped)
+    assert rows == []
+    assert [s["days_before"] for s in skipped] == [0, 1]
+    assert all("after the last poll day" in s["reason"] for s in skipped)
+    # the last poll day itself is allowed, and only sees the Friday poll
+    rows = bp.build_samples(E22, [leak, ok], offsets=(2,), lag_days=0)
+    assert {r["bloc"]: r["poll"] for r in rows if r["poll"]} == {"centre": 50.0, "far_right": 50.0}
+    for bad in (dict(as_of=saturday), dict(as_of=E22.vote_date), dict(as_of=last, lag_days=-1)):
+        try:
+            bp.bloc_average([leak, ok], E22, **{"lag_days": 0, **bad})
+            raise AssertionError(f"accepted {bad}")
+        except ValueError:
+            pass
+    # the CLI refuses the same dates
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "p.csv")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("poll_id,institute,fieldwork_start,fieldwork_end,sample,rolling,round,hypothesis,candidate,pct,link\n"
+                "sat,Ifop,,2022-04-09,1000,,1,,Emmanuel Macron,10,\nsat,Ifop,,2022-04-09,1000,,1,,Marine Le Pen,90,\n")
+    for as_of in ("2022-04-09", "2022-04-10"):
+        try:
+            with redirect_stderr(io.StringIO()):
+                bp.main(["snapshot", "--election", "pres2022", "--csv", path, "--as-of", as_of, "--lag", "0"])
+            raise AssertionError(f"CLI accepted --as-of {as_of}")
+        except SystemExit as e:
+            assert "last poll day" in str(e.code)
+
+
 # --------------------------------------------------------------------------- leave-one-election-out
 
 def _synthetic(seed=0, n_elections=3, beta_feature=2.0, k_momentum=0.5):
@@ -222,6 +261,7 @@ if __name__ == "__main__":
     test_registry_is_consistent(); test_blocs_and_levels()
     test_publication_lag_and_window(); test_hypotheses_averaged_and_latest_per_institute()
     test_samples_targets_and_skips(); test_samples_cli_roundtrip()
+    test_snapshot_dates_are_bounded_by_the_last_poll_day()
     test_loeo_needs_two_elections(); test_loeo_models_and_baselines()
     test_held_out_election_never_trains_its_own_prediction(); test_mixed_levels_rejected_and_cli()
     print("all election tests passed")
