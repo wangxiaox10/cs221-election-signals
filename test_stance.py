@@ -139,6 +139,66 @@ def test_fetch_comments_disabled_vs_api_failures():
         run_ranker.get = original
 
 
+def test_fetch_comments_before_cutoff():
+    """#16: with a cutoff, only earlier comments, time ordering, and capped walks are flagged."""
+    import os, tempfile
+    from datetime import datetime, timezone
+    import run_ranker
+    cutoff = datetime(2022, 4, 8, 22, tzinfo=timezone.utc)
+
+    def item(i, ts):
+        return {"id": f"t{i}", "snippet": {"topLevelComment": {"snippet": {
+            "textOriginal": f"Bravo Mélenchon {i}", "authorChannelId": {"value": f"a{i}"}, "publishedAt": ts}}}}
+    pages = {   # newest first, like order=time
+        "long": [{"items": [item(1, "2024-01-01T00:00:00Z"), item(2, "2022-04-08T22:00:00Z")], "nextPageToken": "p2"},
+                 {"items": [item(3, "2022-04-08T21:59:59Z"), item(4, "2022-03-20T10:00:00Z")], "nextPageToken": "p3"},
+                 {"items": [item(5, "2022-03-12T10:00:00Z")]}],
+        "short": [{"items": [item(6, "2023-05-01T00:00:00Z"), item(7, "2022-04-01T00:00:00Z")]}],
+    }
+    calls = []
+
+    def get(endpoint, **params):
+        calls.append(params)
+        return pages[params["videoId"]][{None: 0, "p2": 1, "p3": 2}[params.get("pageToken")]]
+    original = run_ranker.get
+    try:
+        run_ranker.get = get
+        incomplete = []
+        out = stance.fetch_comments(["long", "short"], max_pages=2, before=cutoff, incomplete=incomplete)
+        assert [c["commentId"] for c in out] == ["t3", "t4", "t7"]          # t2 is exactly at the cutoff
+        assert all(p["order"] == "time" for p in calls)                      # relevance would use today's likes
+        assert incomplete == ["long"]                                        # page cap hit before the end
+        calls.clear(); incomplete = []
+        out = stance.fetch_comments(["long"], max_pages=5, before=cutoff, incomplete=incomplete)
+        assert [c["commentId"] for c in out] == ["t3", "t4", "t5"] and incomplete == []
+        # without a cutoff, nothing changes: relevance order, every comment kept
+        calls.clear()
+        out = stance.fetch_comments(["short"], max_pages=3)
+        assert len(out) == 2 and calls[0]["order"] == "relevance"
+        try:
+            stance.fetch_comments(["short"], before=datetime(2022, 4, 8))
+            raise AssertionError("naive cutoff accepted")
+        except ValueError:
+            pass
+        # CLI: --before writes the cutoff and incomplete videos; classify reads that format
+        d = tempfile.mkdtemp()
+        vids = os.path.join(d, "v.json"); comments = os.path.join(d, "c.json"); res = os.path.join(d, "s.json")
+        json.dump([{"id": "long", "snippet": {"title": "Mélenchon à Marseille", "publishedAt": "2022-03-01T00:00:00Z"}}],
+                  open(vids, "w", encoding="utf-8"))
+        had_key = "YOUTUBE_API_KEY" in os.environ
+        os.environ.setdefault("YOUTUBE_API_KEY", "test")
+        stance.main(["fetch", "--videos", vids, "--out", comments, "--max-pages", "2", "--before", "2022-04-08T22:00:00Z"])
+        saved = json.load(open(comments, encoding="utf-8"))
+        assert saved["before"] == cutoff.isoformat() and saved["incomplete_videos"] == ["long"]
+        assert [c["commentId"] for c in saved["comments"]] == ["t3", "t4"]
+        stance.main(["classify", "--videos", vids, "--comments", comments, "--out", res])
+        assert json.load(open(res, encoding="utf-8"))["candidates"]["Jean-Luc Mélenchon"]["comments"] == 2
+        if not had_key:
+            del os.environ["YOUTUBE_API_KEY"]
+    finally:
+        run_ranker.get = original
+
+
 def test_split_debate_has_no_fallback_target():
     # regression: an unnamed comment under an evenly split debate went to whichever candidate came first
     for attr in ({"Dominique de Villepin": 0.5, "Jean-Luc Mélenchon": 0.5},
@@ -259,6 +319,7 @@ def test_support_ranking_threshold_validation():
 if __name__ == "__main__":
     test_targets(); test_lexicon(); test_aggregate_unique_authors(); test_labelling_roundtrip(); test_cli_and_dashboard()
     test_fetch_comments_disabled_vs_api_failures()
+    test_fetch_comments_before_cutoff()
     test_split_debate_has_no_fallback_target()
     test_lexicon_scores_only_the_target_clauses()
     test_support_ranking_flags_sparse_samples()
