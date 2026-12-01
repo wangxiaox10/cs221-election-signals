@@ -59,12 +59,13 @@ def test_calibration_recovers_parameters_and_judges_support():
     rk, st, polls = _synthetic(0.8, 1.5)
     fit = estimate.combine(rk, st, polls, draws=100)["fit"]
     assert fit["calibrated"] and abs(fit["alpha"] - 0.8) <= 0.1 and abs(fit["beta"] - 1.5) <= 0.1
-    assert fit["loo_mae"] < fit["attention_only"]["loo_mae"] and fit["verdict"] == "beats_uniform_and_attention_only"
+    assert fit["within_poll_loo_mae"] < fit["attention_only"]["within_poll_loo_mae"]
+    assert fit["verdict"] == "beats_uniform_and_attention_only" and fit["verdict_scope"] == "within_poll_diagnostic"
     # polls that follow attention only: support should get beta ~ 0 and add nothing
     rk, st, polls = _synthetic(0.8, 0.0)
     fit = estimate.combine(rk, st, polls, draws=100)["fit"]
     assert fit["beta"] <= 0.1 and fit["verdict"] in ("support_adds_nothing", "beats_uniform_and_attention_only")
-    assert fit["loo_mae"] >= fit["attention_only"]["loo_mae"] - 0.05
+    assert fit["within_poll_loo_mae"] >= fit["attention_only"]["within_poll_loo_mae"] - 0.05
 
 
 def test_poll_comparison_uses_the_polls_scale():
@@ -123,15 +124,70 @@ def test_dashboard_and_summary_include_estimate_and_reference_polls():
     run_ranker.main(["--load", paths["v"], "--polls", paths["p"], "--stance", paths["s"],
                      "--html", html_path, "--summary", paths["sum"]])
     html = open(html_path, encoding="utf-8").read()
-    assert "Estimation de vote" in html and "Sondages publiés de référence" in html and "\\\\r" not in html
+    assert "Score YouTube exploratoire" in html and "Sondages publiés de référence" in html
+    assert "hors échantillon" not in html and "diagnostic intra-sondage" in html and "\\\\r" not in html
     summary = json.load(open(paths["sum"], encoding="utf-8"))
     assert summary["vote_estimate"]["fit"]["calibrated"] is True
     assert [p["id"] for p in summary["poll_reference"]["polls"]] == ["p1"]
     assert summary["poll_reference"]["average"]["Marine Le Pen"] == 32
 
 
+def test_unmatched_frontrunner_stays_in_the_evaluation():
+    """PR #10 review: A–D at 10 % each plus an unmatched candidate at 60 % must not become a 25 % target."""
+    rk = _ranking({"A": 0.25, "B": 0.25, "C": 0.25, "D": 0.25}, width=0.01)
+    st = _stance(A=(10, 10), B=(10, 10), C=(10, 10), D=(10, 10))
+    out = estimate.combine(rk, st, {"A": 10, "B": 10, "C": 10, "D": 10, "E": 60}, draws=50)
+    fit, by = out["fit"], {r["candidate"]: r for r in out["table"]}
+    assert fit["n_poll_field"] == 5 and fit["n_common"] == 4 and fit["missing_youtube"] == ["E"]
+    assert fit["verdict"] == "incomplete_field"                     # no verdict on an incomplete field
+    assert by["E"]["has_youtube"] is False and by["E"]["poll"] == 60
+    assert by["E"]["estimate_on_poll_field"] == 0 and by["E"]["error"] == -60
+    assert fit["mae_in_sample"] >= 20                               # E's miss counts (it was 0 before)
+    assert abs(sum(r["estimate_on_poll_field"] for r in out["table"] if "poll" in r) - 100) < 0.05
+    # with E covered, the same field gets a verdict again
+    rk2 = _ranking({"A": 0.1, "B": 0.1, "C": 0.1, "D": 0.1, "E": 0.6}, width=0.01)
+    st2 = _stance(A=(10, 10), B=(10, 10), C=(10, 10), D=(10, 10), E=(10, 10))
+    fit2 = estimate.combine(rk2, st2, {"A": 10, "B": 10, "C": 10, "D": 10, "E": 60}, draws=50)["fit"]
+    assert fit2["missing_youtube"] == [] and fit2["verdict"] != "incomplete_field"
+
+
+def test_empty_inputs_are_insufficient_data_not_a_crash():
+    """PR #10 review: combine([], {}) reached np.stack([])."""
+    out = estimate.combine([], {})
+    assert out["table"] == [] and out["fit"]["status"] == "insufficient_data" and out["fit"]["verdict"] is None
+    out = estimate.combine([], {}, {"A": 60, "B": 40})              # polls but no YouTube at all
+    assert out["fit"]["status"] == "insufficient_data" and out["fit"]["missing_youtube"] == ["A", "B"]
+    assert [(r["candidate"], r["poll"], r["estimate"]) for r in out["table"]] == [("A", 60, None), ("B", 40, None)]
+    # a stance file naming candidates that no video covers is also insufficient
+    assert estimate.combine([], _stance(A=(5, 5)))["fit"]["status"] == "insufficient_data"
+
+
+def test_dashboard_renders_the_insufficient_state():
+    import run_ranker
+    d = tempfile.mkdtemp()
+    vids = [{"id": "v0", "snippet": {"title": "Météo du jour", "channelTitle": "ch", "tags": [], "description": "",
+             "publishedAt": "2026-11-25T10:00:00Z"}, "statistics": {"viewCount": "10", "likeCount": "0", "commentCount": "0"}},
+            {"id": "v1", "snippet": {"title": "Marine Le Pen en meeting", "channelTitle": "ch", "tags": [], "description": "",
+             "publishedAt": "2026-11-26T10:00:00Z"}, "statistics": {"viewCount": "1000", "likeCount": "0", "commentCount": "0"}}]
+    stance = {"_backend": "lexicon", "candidates": {}}
+    paths = {k: os.path.join(d, f"{k}.json") for k in ("v", "s")}
+    json.dump(vids, open(paths["v"], "w", encoding="utf-8"))
+    json.dump(stance, open(paths["s"], "w", encoding="utf-8"))
+    html_path = os.path.join(d, "d.html")
+    import io
+    from contextlib import redirect_stdout
+    with redirect_stdout(io.StringIO()):
+        run_ranker.main(["--load", paths["v"], "--stance", paths["s"], "--html", html_path])
+    assert "Score YouTube exploratoire" in open(html_path, encoding="utf-8").read()
+    # and the estimate itself copes with a single covered candidate and no stance
+    out = estimate.combine([{"candidate": "X", "share": 1.0, "ci90": [0.9, 1.0]}], {}, draws=20)
+    assert out["fit"]["status"] == "ok" and out["table"][0]["estimate"] == 100
+
+
 if __name__ == "__main__":
     test_shrinkage_and_missing_stance(); test_beta_zero_is_attention_only()
     test_calibration_recovers_parameters_and_judges_support(); test_poll_comparison_uses_the_polls_scale()
     test_reference_polls_picks_recent_mainstream_one_per_institute()
-    test_dashboard_and_summary_include_estimate_and_reference_polls(); print("all estimate tests passed")
+    test_dashboard_and_summary_include_estimate_and_reference_polls()
+    test_unmatched_frontrunner_stays_in_the_evaluation(); test_empty_inputs_are_insufficient_data_not_a_crash()
+    test_dashboard_renders_the_insufficient_state(); print("all estimate tests passed")

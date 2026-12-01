@@ -148,21 +148,23 @@ python test_stance.py
 
 Commenters aren't a representative sample of voters. Brigading, bots and sarcasm are common, and channels moderate differently. Use stance as one more input next to attention and polls, not as a vote estimate.
 
-## Combined vote estimate
+## Exploratory YouTube score (attention × support)
 
-With `--stance`, the dashboard adds an **attention × support** estimate and, with `--polls`, a table of reference polls. `pipeline.py --stance` does both.
+With `--stance`, the dashboard adds an exploratory **attention × support** score. With `--polls`, it also adds a table of reference polls. `pipeline.py --stance` does both.
 
-    estimate ∝ attention^α × (support among commenters ÷ average commenter support)^β
+    score ∝ attention^α × (support among commenters ÷ average commenter support)^β
 
-- **Shrunk support.** Each candidate's support is pulled toward the average with 20 pseudo-commenters (`--estimate-prior-strength`), so one supportive comment barely moves the estimate. Candidates without stance data get no adjustment and show as pale bars.
-- **Calibration.** α and β are fitted on the polls when at least 4 polled candidates are available. Otherwise α = β = 1 and the estimate is labelled uncalibrated.
-- **Honest comparison.** A model fitted on polls and then compared with the same polls is circular, so the dashboard reports the *leave-one-out* error (each candidate predicted from parameters fitted on the others). It also reports the same for attention only (β = 0) and for equal shares, plus a one-line verdict: the combination helps, support adds nothing, or the model is no better than equal shares.
-- **Interval.** Approximate 90% interval from 2,000 draws: attention from the ranker's interval, support from its Beta posterior.
-- **Scale.** Estimates are compared with polls on the polls' own scale, so the polled candidates add up to the same total as in the polls.
+- **Shrunk support.** Each candidate's support is pulled toward the average with 20 pseudo-commenters (`--estimate-prior-strength`), so one supportive comment barely moves the score. Candidates without stance data get no adjustment and show as pale bars.
+- **The whole poll field.** Every polled candidate is scored, including those no video mentions. Those get a score of 0, are listed under `missing_youtube`, and count in every error, so an unmatched frontrunner can't drop out of the comparison. When any polled candidate is missing, no verdict is given (`incomplete_field`).
+- **Calibration.** α and β are fitted on the poll average, over the whole poll field, when at least 4 polled candidates have YouTube data. Otherwise α = β = 1 and the score is labelled uncalibrated.
+- **A diagnostic, not a forecast test.** The dashboard reports a leave-one-out error: each candidate predicted from parameters fitted on the others. It gives the same for attention only (β = 0) and for equal shares. The held-out candidate comes from the same jointly normalised poll average, so the other candidates already imply its share. That makes it a *within-poll diagnostic*, and it tests no future poll. Forecast value needs a later comparable poll, or the time-correct historical replay in #12.
+- **No data, no score.** With no YouTube attention at all, the card shows an insufficient-data state instead of numbers.
+- **Interval.** An approximate 90% interval from 2,000 draws: attention from the ranker's interval, support from its Beta posterior.
+- **Scale.** Scores are compared with polls on the polls' own scale, renormalised within the poll field.
 
-**Reference polls.** The dashboard lists the three most recent polls from established institutes (Ifop, Ipsos, Elabe, Odoxa, Harris Interactive, OpinionWay, BVA, Kantar/Verian, Viavoice), one per institute. Each comes with its fieldwork date, sample size and notice link, alongside the weighted average and the YouTube estimate. `polls.py` now stores each poll's figures in `_polls[].shares`.
+**Reference polls.** The dashboard lists the three most recent polls from established institutes (Ifop, Ipsos, Elabe, Odoxa, Harris Interactive, OpinionWay, BVA, Kantar/Verian, Viavoice), one per institute. Each comes with its fieldwork date, sample size and notice link, alongside the weighted average and the exploratory score. `polls.py` now stores each poll's figures in `_polls[].shares`.
 
-This is a model of YouTube signals, not a forecast. Read it next to the polls, not instead of them.
+This is an exploratory score of YouTube signals, not a forecast. Read it next to the polls, not instead of them.
 
 ## Interface prototype
 

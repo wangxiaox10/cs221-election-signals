@@ -157,7 +157,7 @@ const lead = R[0], tiles = $(`<div class="tiles"></div>`);
 const addTile = (k, v, n) => tiles.appendChild($(`<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n||''}</div></div>`));
 if (lead) addTile('En tête (attention)', esc(lead.candidate), `${fmt(lead.share)} % · P(n°1) ${fmt(lead.p_top1*100,0)} %`);
 addTile('Candidats détectés', R.length, `${D.n_videos} vidéos attribuées`);
-if (C) { addTile('Erreur moyenne vs sondage', fmt(C.mae_points)+' pts', `hors-échantillon (LOO) ${fmt(C.loo_mae_points)} pts`);
+if (C) { addTile('Erreur moyenne vs sondage', fmt(C.mae_points)+' pts', `diagnostic sans le candidat (LOO, même sondage) ${fmt(C.loo_mae_points)} pts`);
          addTile('Ordre vs sondage', 'ρ '+fmt(C.spearman,2), `Kendall τ ${fmt(C.kendall_tau,2)} · α = ${fmt(C.alpha,2)}`); }
 else addTile('Sondages', '—', 'lancer avec --polls pour comparer');
 app.appendChild(tiles);
@@ -167,15 +167,15 @@ const g1 = $(`<div class="grid2"></div>`); app.appendChild(g1);
 const cShare = card('share', "Part d'attention YouTube", 'Part pondérée de chaque candidat, intervalle à 90 % (bootstrap sur les vidéos).', g1);
 const cPoll = C ? card('poll', 'Modèle calibré vs sondage', `Part prédite (puissance α = ${fmt(C.alpha,2)}) et part dans le sondage, renormalisées sur les candidats communs.`, g1) : null;
 const VE = M.vote_estimate || null, PR = M.poll_reference || null;
-const cEst = VE ? card('estimate', 'Estimation de vote : attention × soutien', `Part estimée ∝ attention<sup>α</sup> × (soutien des commentateurs ÷ soutien moyen)<sup>β</sup>, le soutien étant ramené vers la moyenne quand l'échantillon est petit. ${VE.fit.calibrated ? `α = ${fmt(VE.fit.alpha,2)} et β = ${fmt(VE.fit.beta,2)} sont ajustés sur les sondages ; l'erreur ci-dessous est mesurée hors échantillon (chaque candidat prédit sans lui).` : 'Non calibrée (α = β = 1) : sans sondages, ces niveaux ne sont pas comparables à des intentions de vote.'} Modèle des signaux YouTube, pas une prévision.`) : null;
+const cEst = VE ? card('estimate', 'Score YouTube exploratoire : attention × soutien', `Score ∝ attention<sup>α</sup> × (soutien des commentateurs ÷ soutien moyen)<sup>β</sup>, le soutien étant ramené vers la moyenne quand l'échantillon est petit. ${VE.fit.calibrated ? `α = ${fmt(VE.fit.alpha,2)} et β = ${fmt(VE.fit.beta,2)} sont ajustés sur la moyenne des sondages, sur tous les candidats sondés. L'erreur « sans le candidat » ci-dessous est un diagnostic intra-sondage : le candidat retiré vient de la même moyenne, dont les autres impliquent déjà la part. Ce n'est pas une validation de prévision ; celle-ci demande un sondage ultérieur comparable ou la reconstitution historique (#12).` : 'Non calibré (α = β = 1) : sans sondages, ces niveaux ne sont pas comparables à des intentions de vote.'} Score exploratoire des signaux YouTube, pas une prévision.`) : null;
 if (PR && PR.polls && PR.polls.length) {
-  const pc = $(`<div class="card" id="poll-reference"><h2>Sondages publiés de référence</h2><p class="sub">Les ${PR.polls.length} sondages les plus récents d'instituts établis (un par institut), la moyenne pondérée de tous les sondages retenus${VE && VE.fit.calibrated ? " et l'estimation YouTube" : ''}. Source : ${esc(PR.source || '—')}${PR.as_of ? `, terrain jusqu'au ${esc(PR.as_of)}` : ''}.</p><div class="scroll"></div></div>`);
+  const pc = $(`<div class="card" id="poll-reference"><h2>Sondages publiés de référence</h2><p class="sub">Les ${PR.polls.length} sondages les plus récents d'instituts établis (un par institut), la moyenne pondérée de tous les sondages retenus${VE && VE.fit.calibrated ? " et le score YouTube exploratoire" : ''}. Source : ${esc(PR.source || '—')}${PR.as_of ? `, terrain jusqu'au ${esc(PR.as_of)}` : ''}.</p><div class="scroll"></div></div>`);
   app.appendChild(pc);
   const est = {}; if (VE) VE.table.forEach(r=>{ if (r.estimate_on_poll_field != null) est[r.candidate] = r.estimate_on_poll_field; });
   const names = Object.keys(PR.average).sort((a,b)=>PR.average[b]-PR.average[a]);
   const safe = (u) => /^https?:\/\//.test(u||'') ? u : null;
   const head = PR.polls.map(p=>`<th class="num">${esc(p.institute)}<br><span class="sub">${esc(p.end)} · n=${p.sample}${safe(p.link)?` · <a href="${esc(safe(p.link))}" target="_blank" rel="noopener">notice</a>`:''}</span></th>`).join('');
-  pc.querySelector('.scroll').innerHTML = `<table><thead><tr><th>Candidat</th>${head}<th class="num">Moyenne<br><span class="sub">pondérée</span></th>${Object.keys(est).length?'<th class="num">Estimation<br><span class="sub">YouTube</span></th>':''}</tr></thead><tbody>${
+  pc.querySelector('.scroll').innerHTML = `<table><thead><tr><th>Candidat</th>${head}<th class="num">Moyenne<br><span class="sub">pondérée</span></th>${Object.keys(est).length?'<th class="num">Score<br><span class="sub">YouTube exploratoire</span></th>':''}</tr></thead><tbody>${
     names.map(n=>`<tr><td>${esc(n)}</td>${PR.polls.map(p=>`<td class="num">${p.shares[n]==null?'—':fmt(p.shares[n],1)+' %'}</td>`).join('')}<td class="num"><b>${fmt(PR.average[n],1)} %</b></td>${Object.keys(est).length?`<td class="num">${est[n]==null?'—':fmt(est[n],1)+' %'}</td>`:''}</tr>`).join('')}</tbody></table>`;
 }
 const cTrend = card('trend', 'Évolution hebdomadaire', `Part d'attention par semaine de publication (${D.trend.series.length} premiers candidats), sans décroissance temporelle.`);
@@ -313,15 +313,21 @@ function drawStance(host){
 
 function drawEstimate(host){
   host.innerHTML=''; const F = VE.fit, withPoll = VE.table.filter(r=>r.poll!=null);
+  if (F.status === 'insufficient_data') {
+    host.appendChild($(`<div class="banner" style="margin-top:0">Données insuffisantes : aucun score calculé (${F.note === 'no candidates' ? 'aucun candidat' : "aucune attention YouTube mesurée"}).${withPoll.length ? `<br><span class="sub">Candidats sondés sans couverture YouTube : ${withPoll.map(r=>esc(r.candidate)).join(', ')}.</span>` : ''}</div>`));
+    return;
+  }
   const rows = withPoll.length ? withPoll.slice().sort((a,b)=>b.poll-a.poll) : VE.table;
   const val = r => withPoll.length ? r.estimate_on_poll_field : r.estimate, iv = r => withPoll.length ? r.interval90_on_poll_field : r.interval90;
   if (F.calibrated) {
-    const msg = {beats_uniform_and_attention_only: "Hors échantillon, l'estimation combinée fait mieux que l'attention seule et que des parts égales.",
-                 support_adds_nothing: `Le soutien des commentateurs n'améliore pas l'estimation (β = ${fmt(F.beta,2)}) : l'attention seule fait aussi bien.`,
-                 no_better_than_uniform: "Hors échantillon, l'estimation ne fait pas mieux que des parts égales : ne pas l'interpréter comme une prévision."}[F.verdict];
-    host.appendChild($(`<div class="banner" style="margin-top:0">${msg}<br><span class="sub">Erreur moyenne hors échantillon : combinée ${fmt(F.loo_mae)} pts · attention seule ${fmt(F.attention_only.loo_mae)} pts · parts égales ${fmt(F.uniform_mae)} pts (${F.n_common} candidats sondés).</span></div>`));
+    const miss = (F.missing_youtube||[]).map(esc).join(', ');
+    const msg = {beats_uniform_and_attention_only: "Diagnostic intra-sondage : le score combiné reproduit mieux la moyenne des sondages que l'attention seule et que des parts égales.",
+                 support_adds_nothing: `Diagnostic intra-sondage : le soutien des commentateurs n'améliore pas le score (β = ${fmt(F.beta,2)}) ; l'attention seule fait aussi bien.`,
+                 no_better_than_uniform: "Diagnostic intra-sondage : le score ne reproduit pas mieux la moyenne des sondages que des parts égales.",
+                 incomplete_field: `Pas de verdict : des candidats sondés n'ont aucune couverture YouTube (${miss}). Ils sont comptés avec un score de 0 dans les erreurs.`}[F.verdict];
+    host.appendChild($(`<div class="banner" style="margin-top:0">${msg}<br><span class="sub">Erreur moyenne « sans le candidat » (diagnostic, pas une prévision) : combinée ${fmt(F.within_poll_loo_mae)} pts · attention seule ${fmt(F.attention_only.within_poll_loo_mae)} pts · parts égales ${fmt(F.uniform_mae)} pts, sur les ${F.n_poll_field} candidats sondés${F.missing_youtube && F.missing_youtube.length ? ` dont ${F.missing_youtube.length} sans YouTube` : ''}.</span></div>`));
   }
-  host.appendChild($(`<div class="legend"><span><i style="background:var(--s0)"></i>Estimation, chiffre affiché (intervalle à 90 %)</span>${withPoll.length?'<span><i style="background:var(--s1)"></i>Moyenne des sondages (survol pour le détail)</span>':''}</div>`));
+  host.appendChild($(`<div class="legend"><span><i style="background:var(--s0)"></i>Score, chiffre affiché (intervalle à 90 %)</span>${withPoll.length?'<span><i style="background:var(--s1)"></i>Moyenne des sondages (survol pour le détail)</span>':''}</div>`));
   const W = host.clientWidth, rowH = 28, L = Math.min(170, W*0.38), Rm = 56, T = 6, H = T + rows.length*rowH + 24, svg = el('svg',{width:W,height:H},host);
   const sc = niceScale(Math.max(...rows.map(r=>Math.max(iv(r)[1], r.poll||0, val(r))))), x = v => L + (W-L-Rm)*v/sc.max;
   for (let i=0;i<=sc.k;i++){ const v=sc.step*i, X=x(v); el('line',{x1:X,x2:X,y1:T,y2:H-20,stroke:'var(--grid)'},svg); txt(svg,X,H-6,tickFmt(v,sc.step)+' %',{'text-anchor':'middle'}); }
@@ -334,10 +340,11 @@ function drawEstimate(host){
     if (r.poll!=null && x(r.poll) > lx - 8 && x(r.poll) < lx + 48) lx = x(r.poll) + 10;
     txt(svg, lx, cy+4, fmt(val(r))+' %', {class:'lbl'});
     const hit = el('rect',{x:0,y,width:W,height:rowH,fill:'transparent'},svg);
-    hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(r.candidate)}</b>Estimation ${fmt(val(r))} % [${fmt(iv(r)[0])} ; ${fmt(iv(r)[1])}]${r.poll!=null?`<br>Sondages ${fmt(r.poll)} % · écart ${r.error>0?'+':''}${fmt(r.error)} pts`:''}<br>Attention ${fmt(r.attention)} %<br>Soutien ${r.support_raw==null?'aucun avis':fmt(r.support_raw*100,0)+' % brut sur '+r.expressed+' avis'} → ${fmt(r.support_shrunk*100,0)} % après lissage`));
+    hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(r.candidate)}</b>${r.has_youtube===false?'Aucune vidéo YouTube : score 0<br>':''}Score ${fmt(val(r))} % [${fmt(iv(r)[0])} ; ${fmt(iv(r)[1])}]${r.poll!=null?`<br>Sondages ${fmt(r.poll)} % · écart ${r.error>0?'+':''}${fmt(r.error)} pts`:''}<br>Attention ${fmt(r.attention)} %<br>Soutien ${r.support_raw==null?'aucun avis':fmt(r.support_raw*100,0)+' % brut sur '+r.expressed+' avis'} → ${fmt(r.support_shrunk*100,0)} % après lissage`));
     hit.addEventListener('mouseleave',hideTip); });
   const others = withPoll.length ? VE.table.filter(r=>r.poll==null) : [];
-  host.appendChild($(`<p class="sub" style="margin-top:6px">Barres pâles : pas de données de soutien (aucun ajustement). ${others.length ? `Sans sondage, non affichés : ${others.map(r=>esc(r.candidate)).join(', ')}.` : ''}</p>`));
+  const noYt = rows.filter(r=>r.has_youtube===false);
+  host.appendChild($(`<p class="sub" style="margin-top:6px">Barres pâles : pas de données de soutien (aucun ajustement). ${noYt.length ? `Sondés sans couverture YouTube (score 0, gardés dans la comparaison) : ${noYt.map(r=>esc(r.candidate)).join(', ')}. ` : ''}${others.length ? `Sans sondage, non affichés : ${others.map(r=>esc(r.candidate)).join(', ')}.` : ''}</p>`));
 }
 
 function drawAll(){ drawShare(cShare); if (cPoll) drawPoll(cPoll); if (cEst) drawEstimate(cEst); if (cStance) drawStance(cStance); drawTrend(cTrend); drawHeat(cHeat); }
