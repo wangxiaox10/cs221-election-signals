@@ -126,7 +126,8 @@ class Runner:
 
 
 def latest_collection(runs_dir: Path, current: Path) -> Path | None:
-    """videos.json of the most recent earlier run, else the repository's videos.json."""
+    """videos.json of the most recent earlier run, else a local videos.json next to this script.
+    Collected data isn't committed (#18): the YouTube API terms require refreshing or deleting it after 30 days."""
     for d in sorted((d for d in runs_dir.iterdir() if d.is_dir() and d != current), reverse=True):
         if (d / "videos.json").is_file():
             return d / "videos.json"
