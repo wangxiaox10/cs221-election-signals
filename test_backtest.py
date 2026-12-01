@@ -196,7 +196,33 @@ def test_zero_precutoff_comments_is_insufficient_data():
     assert bt.evaluate(vids, polls, n_bootstrap=20)["youtube_status"] == "ok"
 
 
+def test_search_video_ids_uses_historical_window():
+    calls = []
+    pages = iter([
+        {"items": [{"id": {"videoId": "one"}}], "nextPageToken": "next"},
+        {"items": [{"id": {"videoId": "one"}}, {"id": {"videoId": "two"}}], "nextPageToken": "more"},
+    ])
+
+    def get(endpoint, **params):
+        calls.append((endpoint, params))
+        return next(pages)
+
+    original = run_ranker.get
+    run_ranker.get = get
+    try:
+        assert bt.search_video_ids("UCsample", 2) == (["one", "two"], False, 2)
+        assert calls[0] == ("search", dict(part="snippet", type="video", channelId="UCsample",
+                                          q="présidentielle", publishedAfter=bt.START.isoformat(),
+                                          publishedBefore=bt.CUTOFF.isoformat(), maxResults=50))
+        assert calls[1][1]["pageToken"] == "next"
+        run_ranker.get = lambda *_args, **_kwargs: {"items": []}
+        assert bt.search_video_ids("UCsample", 2) == ([], True, 1)
+    finally:
+        run_ranker.get = original
+
+
 if __name__ == "__main__":
+    test_search_video_ids_uses_historical_window()
     test_candidates_cover_the_field(); test_uses_precutoff_comments_not_views()
     test_count_comments_before(); test_cli_evaluate()
     test_field_is_fixed_when_a_candidate_has_no_videos(); test_evaluate_enforces_publication_window()

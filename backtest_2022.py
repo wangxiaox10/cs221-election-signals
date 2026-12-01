@@ -89,41 +89,67 @@ def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
-def collect(out: str, max_upload_pages: int, max_comment_pages: int):
+def search_video_ids(channel_id: str, max_pages: int):
+    """Search the historical window directly. A remaining page token indicates partial coverage."""
+    from run_ranker import get
+    ids, token, pages = {}, None, 0
+    while pages < max_pages:
+        page = get("search", part="snippet", type="video", channelId=channel_id,
+                   q="présidentielle", publishedAfter=START.isoformat(),
+                   publishedBefore=CUTOFF.isoformat(), maxResults=50,
+                   **({"pageToken": token} if token else {}))
+        pages += 1
+        for item in page.get("items", []):
+            ids[item["id"]["videoId"]] = None
+        token = page.get("nextPageToken")
+        if not token:
+            break
+    return list(ids), not token, pages
+
+
+def collect(out: str, max_upload_pages: int, max_comment_pages: int, *,
+            discovery: str = "uploads", max_search_pages: int = 2, channels=None):
     from run_ranker import fetch_videos, get, resolve_channel     # same API helpers as the live collector
     ranker = CandidateRanker(CANDIDATES_2022, backtest_config())
-    videos, used = [], {"playlistItems": 0, "videos": 0, "commentThreads": 0}
-    for handle, expected in PANEL_2022.items():
-        resolved = resolve_channel(handle, expected)
+    videos, used = [], {"playlistItems": 0, "search": 0, "videos": 0, "commentThreads": 0}
+    coverage = []
+    for handle in dict.fromkeys(channels or PANEL_2022):
+        expected = PANEL_2022[handle]
+        resolved = resolve_channel(handle, expected, include_id=discovery == "search")
         if not resolved:
+            coverage.append({"channel": handle, "status": "unresolved"})
             continue
-        title, playlist = resolved
-        ids, token, pages, reached = [], None, 0, False
-        while pages < max_upload_pages:
-            page = get("playlistItems", part="contentDetails", playlistId=playlist, maxResults=50,
-                       **({"pageToken": token} if token else {}))
-            pages += 1
-            for it in page.get("items", []):
-                ts = it["contentDetails"].get("videoPublishedAt")
-                if not ts:
-                    continue
-                t = _parse(ts)
-                if t < START:
+        title, playlist, *channel_id = resolved
+        if discovery == "search":
+            ids, reached, pages = search_video_ids(channel_id[0], max_search_pages)
+            used["search"] += pages
+        else:
+            ids, token, pages, reached = [], None, 0, False
+            while pages < max_upload_pages:
+                page = get("playlistItems", part="contentDetails", playlistId=playlist, maxResults=50,
+                           **({"pageToken": token} if token else {}))
+                pages += 1
+                for it in page.get("items", []):
+                    ts = it["contentDetails"].get("videoPublishedAt")
+                    if not ts:
+                        continue
+                    t = _parse(ts)
+                    if t < START:
+                        reached = True
+                        break
+                    if t < CUTOFF:
+                        ids.append(it["contentDetails"]["videoId"])
+                token = page.get("nextPageToken")
+                if reached or not token:
                     reached = True
                     break
-                if t < CUTOFF:
-                    ids.append(it["contentDetails"]["videoId"])
-            token = page.get("nextPageToken")
-            if reached or not token:
-                reached = True
-                break
-        used["playlistItems"] += pages
+            used["playlistItems"] += pages
         vids = fetch_videos(ids)
         used["videos"] += -(-len(ids) // 50)
         matched = 0
         for v in vids:
-            if not ranker.attribution(v["snippet"]):
-                continue                                # only spend comment quota on relevant videos
+            if not in_window(v) or not ranker.attribution(v["snippet"]):
+                continue                                # only spend comment quota on in-window candidate videos
             n, authors, complete, calls = count_comments_before(v["id"], CUTOFF, max_comment_pages)
             used["commentThreads"] += calls
             v["statistics"][REACH_FIELD] = n
@@ -131,11 +157,15 @@ def collect(out: str, max_upload_pages: int, max_comment_pages: int):
             v["statistics"]["preCutoffComplete"] = complete
             videos.append(v)
             matched += 1
-        print(f"  {handle:<20} {len(ids):5} videos in window, {matched} about candidates"
-              f"{'' if reached else '  (upload page cap reached before 2022)'}", file=sys.stderr)
-    json.dump({"collected_at": datetime.now(timezone.utc).isoformat(), "cutoff": CUTOFF.isoformat(),
-               "start": START.isoformat(), "quota_calls": used, "videos": videos},
-              open(out, "w", encoding="utf-8"), ensure_ascii=False)
+        status = ("search_page_cap" if discovery == "search" else "upload_page_cap") if not reached else "complete"
+        coverage.append({"channel": handle, "status": status, "pages": pages,
+                         "discovered": len(ids), "candidate_videos": matched})
+        print(f"  {handle:<20} {len(ids):5} video IDs, {matched} in-window candidate videos "
+              f"({pages} {discovery} pages; {status})", file=sys.stderr)
+    with open(out, "w", encoding="utf-8") as stream:
+        json.dump({"collected_at": datetime.now(timezone.utc).isoformat(), "cutoff": CUTOFF.isoformat(),
+                   "start": START.isoformat(), "discovery": discovery, "coverage": coverage,
+                   "quota_calls": used, "videos": videos}, stream, ensure_ascii=False)
     print(f"saved {len(videos)} videos → {out}; API calls {used}", file=sys.stderr)
 
 
@@ -316,6 +346,11 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("collect", help="fetch 2022 videos and pre-vote comment counts (needs YOUTUBE_API_KEY)")
     c.add_argument("--out", default="backtest_2022_videos.json")
+    c.add_argument("--discovery", choices=("uploads", "search"), default="uploads",
+                   help="uploads walks the archive; search queries presidential videos directly in the historical window")
+    c.add_argument("--channel", action="append", choices=PANEL_2022, help="repeat to use a subset of channels")
+    c.add_argument("--max-search-pages", type=int, choices=range(1, 8), default=2, metavar="1-7",
+                   help="maximum search pages per channel (each page uses one search call)")
     c.add_argument("--max-upload-pages", type=int, default=3000, help="per channel, 50 uploads per page")
     c.add_argument("--max-comment-pages", type=int, default=30, help="per video, 100 comments per page")
     e = sub.add_parser("evaluate", help="compare YouTube, polls and the official result")
@@ -327,7 +362,8 @@ def main(argv=None):
     if args.cmd == "collect":
         if "YOUTUBE_API_KEY" not in os.environ:
             sys.exit("set YOUTUBE_API_KEY first")
-        collect(args.out, args.max_upload_pages, args.max_comment_pages)
+        collect(args.out, args.max_upload_pages, args.max_comment_pages,
+                discovery=args.discovery, max_search_pages=args.max_search_pages, channels=args.channel)
         return
     data = json.load(open(args.load, encoding="utf-8"))
     videos = data["videos"] if isinstance(data, dict) else data
