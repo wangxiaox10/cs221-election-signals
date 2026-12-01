@@ -222,8 +222,30 @@ def test_relative_paths_from_another_directory():
     assert s["run"]["status"] == "ok" and s["poll_comparison"] is not None
     assert not (pipeline.ROOT / "my-runs").exists()                      # nothing written inside the repo
 
+def test_console_output_survives_a_non_utf8_console():
+    # regression: on Windows, captured/redirected stdout is cp1252, and printing the "──" step prefix
+    # (or a child's non-Latin line echoed by the parent) raised UnicodeEncodeError before the rank step
+    import subprocess, sys
+    caller = Path(tempfile.mkdtemp())
+    env = {k: v for k, v in os.environ.items() if k != "YOUTUBE_API_KEY"}
+    env["PYTHONIOENCODING"] = "cp1252"                                  # what Windows gives a pipe
+    proc = subprocess.run([sys.executable, str(pipeline.ROOT / "pipeline.py"), "--runs-dir", "my-runs",
+                           "--videos", str(pipeline.ROOT / "videos.json")],
+                          cwd=caller, env=env, capture_output=True)
+    out = proc.stdout.decode("cp1252") + proc.stderr.decode("cp1252")
+    assert proc.returncode == 0, out
+    assert "UnicodeEncodeError" not in out and "rank done" in out
+    run = _only_run(caller / "my-runs")
+    assert (run / "dashboard.html").is_file()
+    assert "── rank" in (run / "run.log").read_text(encoding="utf-8")   # the log keeps the real text
+    # and the replacement also covers characters cp1252 lacks in echoed child output
+    child = subprocess.run([sys.executable, "-c", "import pipeline; pipeline.make_console_safe(); print('── 選挙 ✓')"],
+                           cwd=pipeline.ROOT, env=env, capture_output=True)
+    assert child.returncode == 0 and child.stdout.decode("cp1252").strip() == "?? ?? ?"
+
 if __name__ == "__main__":
     test_no_collect_builds_dashboard_and_summary(); test_explicit_videos_and_polls(); test_configuration_errors_exit_2()
     test_failed_step_exits_1_and_keeps_latest(); test_prune_runs_keeps_recent_and_unrelated_folders()
     test_env_file_and_csv_detection(); test_collect_against_a_fake_api()
-    test_stance_backend_is_forwarded(); test_relative_paths_from_another_directory(); print("all pipeline tests passed")
+    test_stance_backend_is_forwarded(); test_relative_paths_from_another_directory()
+    test_console_output_survives_a_non_utf8_console(); print("all pipeline tests passed")
