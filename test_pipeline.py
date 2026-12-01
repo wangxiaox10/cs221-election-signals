@@ -106,14 +106,15 @@ def test_env_file_and_csv_detection():
     assert pipeline.csv_has_rows(d / "p.csv")
 
 
-def test_collect_against_a_fake_api():
-    """End to end: the pipeline's collect step against a local fake YouTube Data API."""
+def _fake_api():
+    """A local fake YouTube Data API: one channel (franceinfo), three recent videos, comments on each."""
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from urllib.parse import parse_qs, urlparse
     now = datetime.now(timezone.utc)
     iso = lambda d: (now - timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%SZ")
     titles = {"v1": "Marine Le Pen en meeting", "v2": "Mélenchon au Bourget", "v3": "Météo du jour"}
+    comments = {"v1": ["Bravo, enfin quelqu'un de sérieux", "Quelle honte"], "v2": ["Menteur !"], "v3": []}
     seen = []
 
     class Fake(BaseHTTPRequestHandler):
@@ -123,8 +124,8 @@ def test_collect_against_a_fake_api():
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
-            seen.append((u.path.rsplit("/", 1)[-1], q))
             endpoint = u.path.rsplit("/", 1)[-1]
+            seen.append((endpoint, q))
             if endpoint == "channels":
                 body = {"items": [{"snippet": {"title": "franceinfo", "country": "FR"},
                                    "contentDetails": {"relatedPlaylists": {"uploads": "UU1"}}}]} \
@@ -138,6 +139,10 @@ def test_collect_against_a_fake_api():
                                                         "description": "", "tags": []},
                                    "statistics": {"viewCount": "10000", "likeCount": "100", "commentCount": "10"}}
                                   for i, v in enumerate(q["id"].split(","))]}
+            elif endpoint == "commentThreads":
+                body = {"items": [{"id": f"{q['videoId']}-{i}", "snippet": {"topLevelComment": {"snippet": {
+                    "textOriginal": t, "authorChannelId": {"value": f"a{i}"}, "publishedAt": iso(0),
+                    "likeCount": 0}}}} for i, t in enumerate(comments.get(q["videoId"], []))]}
             else:
                 self.send_response(404); self.end_headers(); return
             data = json.dumps(body).encode()
@@ -148,11 +153,16 @@ def test_collect_against_a_fake_api():
 
     srv = HTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    env = {"YOUTUBE_API_KEY": "test-key", "YOUTUBE_API_BASE": f"http://127.0.0.1:{srv.server_port}/youtube/v3/"}
+    return srv, env, seen
+
+
+def test_collect_against_a_fake_api():
+    """End to end: the pipeline's collect step against a local fake YouTube Data API."""
+    srv, env, seen = _fake_api()
     try:
         runs = _runs()
-        code, out = _run(["--runs-dir", str(runs), "--days", "30"],
-                         env={"YOUTUBE_API_KEY": "test-key",
-                              "YOUTUBE_API_BASE": f"http://127.0.0.1:{srv.server_port}/youtube/v3/"})
+        code, out = _run(["--runs-dir", str(runs), "--days", "30"], env=env)
     finally:
         srv.shutdown()
     assert code == 0, out
@@ -166,7 +176,54 @@ def test_collect_against_a_fake_api():
     assert (runs / "latest" / "dashboard.html").is_file()
 
 
+def test_stance_backend_is_forwarded():
+    # regression: pipeline.py --stance never passed --backend, so it always used the lexicon
+    srv, env, seen = _fake_api()
+    try:
+        runs = _runs()
+        code, out = _run(["--runs-dir", str(runs), "--stance", "--stance-backend", "lexicon"], env=env)
+    finally:
+        srv.shutdown()
+    assert code == 0, out
+    run = _only_run(runs)
+    s = json.loads((run / "summary.json").read_text(encoding="utf-8"))
+    stance_step = next(x for x in s["run"]["steps"] if x["step"] == "stance")
+    assert stance_step["command"][stance_step["command"].index("--backend") + 1] == "lexicon"
+    assert s["run"]["stance_backend"] == "lexicon"
+    st = json.loads((run / "stance.json").read_text(encoding="utf-8"))
+    assert st["_backend"] == "lexicon" and st["candidates"]["Marine Le Pen"]["authors"] == 2
+    assert any(e == "commentThreads" for e, _ in seen)
+    # nli without its dependency fails fast with a clear message (exit 2, nothing written)
+    import importlib.util
+    if importlib.util.find_spec("transformers") is None:
+        runs = _runs()
+        code, out = _run(["--no-collect", "--stance", "--stance-backend", "nli", "--runs-dir", str(runs)],
+                         env={"YOUTUBE_API_KEY": "k"})
+        assert code == 2 and "pip install transformers" in out and list(runs.iterdir()) == []
+
+
+def test_relative_paths_from_another_directory():
+    # regression: a relative --runs-dir was created relative to the caller, but the steps run with the
+    # repository as working directory and looked for it there
+    import subprocess, sys
+    caller = Path(tempfile.mkdtemp())
+    (caller / "inputs").mkdir()
+    (caller / "inputs" / "videos.json").write_bytes((pipeline.ROOT / "videos.json").read_bytes())
+    (caller / "inputs" / "polls.json").write_bytes((pipeline.ROOT / "polls_2022.json").read_bytes())
+    env = {k: v for k, v in os.environ.items() if k != "YOUTUBE_API_KEY"}
+    proc = subprocess.run([sys.executable, str(pipeline.ROOT / "pipeline.py"), "--runs-dir", "my-runs",
+                           "--videos", "inputs/videos.json", "--polls", "inputs/polls.json"],
+                          cwd=caller, env=env, capture_output=True, text=True, encoding="utf-8")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    runs = caller / "my-runs"
+    run = _only_run(runs)
+    assert (run / "dashboard.html").is_file() and (runs / "latest" / "dashboard.html").is_file()
+    s = json.loads((run / "summary.json").read_text(encoding="utf-8"))
+    assert s["run"]["status"] == "ok" and s["poll_comparison"] is not None
+    assert not (pipeline.ROOT / "my-runs").exists()                      # nothing written inside the repo
+
 if __name__ == "__main__":
     test_no_collect_builds_dashboard_and_summary(); test_explicit_videos_and_polls(); test_configuration_errors_exit_2()
     test_failed_step_exits_1_and_keeps_latest(); test_prune_runs_keeps_recent_and_unrelated_folders()
-    test_env_file_and_csv_detection(); test_collect_against_a_fake_api(); print("all pipeline tests passed")
+    test_env_file_and_csv_detection(); test_collect_against_a_fake_api()
+    test_stance_backend_is_forwarded(); test_relative_paths_from_another_directory(); print("all pipeline tests passed")

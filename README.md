@@ -9,7 +9,16 @@ python -m pip install numpy
 python pipeline.py --open
 ```
 
-This collects the last 30 days from the channel panel, builds the poll comparison when `polls_2027.csv` has rows, ranks the candidates, writes the dashboard and opens it. Add `--stance` to also fetch comments and add the comment support ranking. Use `--no-collect` to re-rank the latest collection without calling the API.
+This collects the last 30 days from the channel panel, builds the poll comparison when `polls_2027.csv` has rows, ranks the candidates, writes the dashboard and opens it. Add `--stance` to also fetch comments and add the comment support ranking. Use `--no-collect` to re-rank the latest collection without calling the API. Paths such as `--runs-dir`, `--videos` and `--polls` are relative to where you run the command.
+
+By default, `--stance` uses the offline keyword classifier. For the semantic (zero-shot NLI) classifier:
+
+```powershell
+python -m pip install transformers torch
+python pipeline.py --stance --stance-backend nli --open
+```
+
+The first NLI run downloads the multilingual model (`MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`, about 1 GB) from Hugging Face, and classification runs on the CPU unless a GPU is available, so expect it to be much slower than the keyword classifier. If `transformers` isn't installed, the pipeline stops with exit code 2 before collecting anything. Compare both classifiers against hand labels with `stance.py evaluate` before relying on either.
 
 The API key comes from the `YOUTUBE_API_KEY` environment variable, or from a `.env` file next to `pipeline.py` containing `YOUTUBE_API_KEY=...`. The `.env` file is git-ignored. The pipeline never prompts, so it can run on a schedule.
 

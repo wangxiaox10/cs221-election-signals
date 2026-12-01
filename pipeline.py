@@ -3,6 +3,7 @@ pipeline.py — run the whole analysis with one command and get a dashboard.
 
     python pipeline.py --open                 # collect, rank, build the dashboard, open it
     python pipeline.py --stance --open        # also fetch comments and add the support ranking
+    python pipeline.py --stance --stance-backend nli --open   # same, with the zero-shot NLI classifier
     python pipeline.py --no-collect           # re-rank the latest collection without calling the API
 
 Steps
@@ -100,7 +101,8 @@ class Runner:
             self.log_file.write("   " + line)
         code = proc.wait()
         elapsed = round(time.time() - start, 1)
-        self.steps.append({"step": name, "ok": code == 0, "exit_code": code, "seconds": elapsed})
+        self.steps.append({"step": name, "ok": code == 0, "exit_code": code, "seconds": elapsed,
+                           "command": ["python", *args]})
         self.log(f"   {name} {'done' if code == 0 else f'FAILED (exit {code})'} in {elapsed}s")
         return code == 0
 
@@ -127,12 +129,22 @@ def main(argv=None) -> int:
     ap.add_argument("--polls", type=Path, help="use this polls.json instead of building one from polls_2027.csv")
     ap.add_argument("--poll-weeks", type=int, default=4, help="poll lookback in weeks for polls_2027.csv (default 4)")
     ap.add_argument("--stance", action="store_true", help="also fetch comments and add the comment support ranking")
+    ap.add_argument("--stance-backend", choices=("lexicon", "nli"), default="lexicon",
+                    help="stance classifier: lexicon (offline keyword baseline, default) or nli (zero-shot "
+                         "multilingual model; needs: pip install transformers torch)")
     ap.add_argument("--comment-pages", type=int, default=3, help="comment pages per video, 100 comments each (default 3)")
     ap.add_argument("--runs-dir", type=Path, default=ROOT / "runs", help="where run folders go (default runs/)")
     ap.add_argument("--keep-days", type=int, default=30,
                     help="delete run folders older than this many days, 0 to keep all (default 30)")
     ap.add_argument("--open", action="store_true", help="open the dashboard in the browser when done")
     args = ap.parse_args(argv)
+    # Paths given on the command line are relative to where the pipeline is run from, but the steps
+    # run with the repository as their working directory: make them absolute before building arguments.
+    args.runs_dir = args.runs_dir.expanduser().resolve()
+    if args.videos:
+        args.videos = args.videos.expanduser().resolve()
+    if args.polls:
+        args.polls = args.polls.expanduser().resolve()
 
     env = dict(os.environ)
     env_file = load_env_file(ROOT / ".env")
@@ -144,6 +156,12 @@ def main(argv=None) -> int:
         print("YOUTUBE_API_KEY is not set. Set it in the environment or in a .env file next to pipeline.py\n"
               "(YOUTUBE_API_KEY=...), or run with --no-collect to re-rank existing data.", file=sys.stderr)
         return 2
+    if args.stance and args.stance_backend == "nli":
+        import importlib.util
+        if importlib.util.find_spec("transformers") is None:
+            print("--stance-backend nli needs the transformers package: pip install transformers torch",
+                  file=sys.stderr)
+            return 2
     if args.videos and not args.videos.is_file():
         print(f"{args.videos} not found", file=sys.stderr)
         return 2
@@ -198,7 +216,7 @@ def main(argv=None) -> int:
         ok = (r.step("comments", ["stance.py", "fetch", "--videos", str(videos), "--out", str(comments),
                                   "--max-pages", str(args.comment_pages)])
               and r.step("stance", ["stance.py", "classify", "--videos", str(videos), "--comments", str(comments),
-                                    "--out", str(stance)]))
+                                    "--backend", args.stance_backend, "--out", str(stance)]))
 
     # 4. rank + dashboard
     dashboard, summary_path = run_dir / "dashboard.html", run_dir / "summary.json"
@@ -216,7 +234,8 @@ def main(argv=None) -> int:
     summary["run"] = {"status": "ok" if ok else "failed", "folder": run_dir.name,
                       "started_at": now.isoformat(timespec="seconds"),
                       "seconds": round(time.time() - started, 1), "steps": r.steps,
-                      "collected": collect, "polls": bool(polls), "stance": bool(stance)}
+                      "collected": collect, "polls": bool(polls), "stance": bool(stance),
+                      "stance_backend": args.stance_backend if args.stance else None}
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if ok:
