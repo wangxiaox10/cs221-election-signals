@@ -211,6 +211,9 @@ def test_relative_paths_from_another_directory():
     (caller / "inputs" / "videos.json").write_bytes((pipeline.ROOT / "videos.json").read_bytes())
     (caller / "inputs" / "polls.json").write_bytes((pipeline.ROOT / "polls_2022.json").read_bytes())
     env = {k: v for k, v in os.environ.items() if k != "YOUTUBE_API_KEY"}
+    # this test reads the output as UTF-8, so the child must write UTF-8 too; on Windows it would
+    # otherwise inherit cp1252 and an "é" breaks the reader thread (cp1252 is covered by the next test)
+    env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.run([sys.executable, str(pipeline.ROOT / "pipeline.py"), "--runs-dir", "my-runs",
                            "--videos", "inputs/videos.json", "--polls", "inputs/polls.json"],
                           cwd=caller, env=env, capture_output=True, text=True, encoding="utf-8")
