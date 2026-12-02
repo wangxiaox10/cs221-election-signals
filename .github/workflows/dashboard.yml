@@ -71,7 +71,8 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy --env production
+          wranglerVersion: "4.170.0"
+          command: deploy --config wrangler.jsonc --env production
 
       - name: Summary
         if: always()
