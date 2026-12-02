@@ -15,6 +15,8 @@ Steps
   2. polls     build polls.json from polls_2027.csv when it has rows (polls.py); skipped otherwise
   3. stance    optional: fetch comments and classify them (stance.py), needs YOUTUBE_API_KEY
   4. rank      rank candidates, compare with polls, write the dashboard and summary.json
+  5. history   optional (--history PATH, with --stance and a fresh collection): add this run's weekly
+               per-candidate stance totals to the kept history file (trend_history.py, #32)
 
 Each run writes a dated folder, runs/YYYY-MM-DD_HHMM/, with dashboard.html, summary.json, run.log
 and the collected data, and copies the dashboard and summary to runs/latest/. Run folders older
@@ -35,7 +37,7 @@ import subprocess
 import sys
 import time
 import webbrowser
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -159,12 +161,17 @@ def main(argv=None) -> int:
     ap.add_argument("--keep-days", type=int, default=30,
                     help="delete run folders older than this many days, 0 to keep all (default 30)")
     ap.add_argument("--open", action="store_true", help="open the dashboard in the browser when done")
+    ap.add_argument("--history", type=Path,
+                    help="add weekly stance totals to this history file (e.g. history/stance_weekly.jsonl); "
+                         "needs --stance and a fresh collection")
     ap.add_argument("--backtest", type=Path, default=ROOT / "backtests" / "pres2022.json",
                     help="saved historical backtest for the Historical tab (default backtests/pres2022.json)")
     args = ap.parse_args(argv)
     # Paths given on the command line are relative to where the pipeline is run from, but the steps
     # run with the repository as their working directory: make them absolute before building arguments.
     args.runs_dir = args.runs_dir.expanduser().resolve()
+    if args.history:
+        args.history = args.history.expanduser().resolve()
     args.polls_csv = args.polls_csv.expanduser().resolve()
     if args.videos:
         args.videos = args.videos.expanduser().resolve()
@@ -195,6 +202,7 @@ def main(argv=None) -> int:
         return 2
 
     now = datetime.now()
+    as_of = datetime.now(timezone.utc)           # comments posted later than this are never counted
     args.runs_dir.mkdir(parents=True, exist_ok=True)
     run_dir = args.runs_dir / now.strftime(STAMP_FORMAT)
     if run_dir.exists():                       # two runs in the same minute: add seconds
@@ -209,6 +217,8 @@ def main(argv=None) -> int:
     videos = run_dir / "videos.json"
     if collect:
         ok = r.step("collect", ["run_ranker.py", "--days", str(args.days), "--save", str(videos)])
+        # the collector's window started no earlier than this (conservative for "complete" weeks)
+        window_start = datetime.now(timezone.utc) - timedelta(days=args.days)
     else:
         source = args.videos or latest_collection(args.runs_dir, run_dir)
         if source is None:
@@ -243,6 +253,16 @@ def main(argv=None) -> int:
               and r.step("stance", ["stance.py", "classify", "--videos", str(videos), "--comments", str(comments),
                                     "--backend", args.stance_backend, "--out", str(stance),
                                     "--labels-out", str(labels)]))
+
+    # 5 (before ranking, so a failure is visible in the same run record). The history only grows from
+    # fresh collections: re-ranking old data would recount weeks against the wrong collection window.
+    if ok and args.history:
+        if not (stance and collect):
+            r.skip("history", "needs --stance and a fresh collection")
+        elif not r.step("history", ["trend_history.py", "update", "--labels", str(labels), "--videos", str(videos),
+                                    "--as-of", as_of.isoformat(), "--window-start", window_start.isoformat(),
+                                    "--history", str(args.history), "--run", run_dir.name]):
+            r.log("   continuing: the dashboard doesn't depend on the history")
 
     # 4. rank + dashboard
     dashboard, summary_path = run_dir / "dashboard.html", run_dir / "summary.json"
