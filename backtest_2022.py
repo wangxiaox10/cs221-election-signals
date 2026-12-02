@@ -30,7 +30,7 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
@@ -66,7 +66,7 @@ CANDIDATES_2022 = [
 
 # Election-day silence starts at midnight Paris time on Saturday 9 April (UTC+2): 8 April 22:00 UTC.
 CUTOFF = datetime(2022, 4, 8, 22, 0, tzinfo=timezone.utc)
-START = datetime(2022, 3, 11, 0, 0, tzinfo=timezone.utc)   # four weeks of campaign
+START = CUTOFF - timedelta(days=30)                       # 30 days: the longest lookback window (#24)
 REACH_FIELD = "preCutoffComments"
 
 # Channels that existed and covered the 2022 campaign (the 2027 panel minus late-created ones is fine too).

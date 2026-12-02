@@ -373,7 +373,8 @@ def test_dashboard_shows_support_rank():
         sys.argv = argv
     html = open(hp, encoding="utf-8").read()
     assert "Classement par soutien des commentateurs" in html and "pas intention de vote" in html
-    data = json.loads(html.split("const D = ", 1)[1].split(";\n", 1)[0])
+    data = json.loads(html.split("const ALL = ", 1)[1].split(";\n", 1)[0])
+    data = data["windows"][data["default_window"]]
     sr = {r["candidate"]: r for r in data["meta"]["stance_rank"]}
     assert sr["Marine Le Pen"]["support_rank"] == 1 and sr["Gabriel Attal"]["sample"] == "sparse"
     assert data["meta"]["stance_min_expressed"] == 20

@@ -34,6 +34,32 @@ On Windows, Task Scheduler can run `python pipeline.py` with the repository as i
 
 Quota: a 30-day collection of the panel costs a few hundred units of the 10,000-unit daily default. `--stance` adds 1 unit per 100 comments, up to 3 pages per video by default.
 
+## Dashboard tabs and lookback windows (#24)
+
+The dashboard has two tabs, **Perspectives 2027** (the current outlook) and **Rétrospectives (backtests)**, plus a **Période** selector: 7, 14 or 30 days, 30 by default. The selected window's exact start and end are shown under the tabs. The same command builds both tabs:
+
+```powershell
+python pipeline.py --stance --open
+```
+
+- **Live tab.** Each window ends at the data snapshot, which is the newest collected video, or `--as-of` on `run_ranker.py`. The window-dependent parts are all recomputed per window: attention, trend, channel heat map, coverage, comment stance and the exploratory score. The published-polls card has its own window and says so. All three windows are precomputed and bundled in the page, so switching is instant and works offline. A window longer than the collection (for example 30 days after `--days 7`) shows a "not collected" state with its dates, never another window's numbers.
+- **Comment stance per window.** `stance.py classify --labels-out` saves each comment's label once, and `run_ranker.py --stance-labels` counts them per window, so the NLI classifier runs only once. With only `stance.json`, the stance covers the whole collection and is shown only for that window; shorter windows say it's unavailable.
+- **Historical tab.** It reads the saved report `backtests/pres2022.json` (`pipeline.py --backtest` to use another path) and makes no API calls. Without that file, it still shows the official 2022 results and the uniform baseline, and says which outputs are missing.
+
+**Building the 2022 report** is a one-time job that costs API quota. It uses only pre-cutoff inputs: videos published in the 30 days before the 8 April 2022 cutoff, pre-cutoff comment counts as reach, and pre-cutoff comment text without later edits.
+
+```powershell
+python backtest_2022.py collect --out backtest_2022_videos.json
+python stance.py fetch --videos backtest_2022_videos.json --candidates 2022 --before 2022-04-08T22:00:00Z --max-pages 30 --out comments_2022.json
+python backtest_report.py --videos backtest_2022_videos.json --comments comments_2022.json --out backtests/pres2022.json
+```
+
+Add `--backend nli` for the semantic classifier, and `--polls polls_2022.json` for a separately labelled poll reference. The report holds aggregates only (counts, shares, errors), no comment text. For each window it compares three methods with the official result: equal shares, YouTube attention alone, and attention × commenter support. It gives each method's mean absolute error and rank correlation, the per-candidate errors, and how much stance changes the result compared with attention alone. The parameters are prespecified (the live defaults, α = β = 1, 20 pseudo-commenters), so it's a retrospective test, not a fit. The tab's "Comment fonctionne ce backtest" section explains each step and how the inputs differ from the live tab. A 2022 collection made before this change starts 28 days before the cutoff, so its 30-day window is marked partially covered.
+
+The tab is built to take more elections later: the 2024 European and legislative elections in `elections.py` are candidates, compared by list or by bloc.
+
+**Tests.** `python test_lookback_backtest.py` covers the report, window boundaries, missing data and window switching. The navigation check drives the page in jsdom when Node and `jsdom` are installed (`npm install jsdom`), and is skipped otherwise.
+
 ## Run the pilot
 
 1. Enable YouTube Data API v3 in a Google Cloud project and create an API key.
@@ -115,8 +141,8 @@ python test_backtest.py
 
 - **Time-correct reach.** The API only returns today's view and like counts, which include four years of later traffic. The backtest uses the number of top-level comments posted before the vote (cutoff: Saturday 9 April 2022, 00:00 Paris time) as each video's reach, ranks with `now` set to the cutoff, and switches off the likes-based engagement boost.
 - **Historical search.** `--discovery search` queries `présidentielle` directly inside the 2022 publication window. It is a search-index sample. Use repeated `--channel` flags to select channels from the backtest panel and inspect `coverage` in the output JSON for page limits. A single-channel run is a collection smoke test.
-- **Collection.** Walks each channel's uploads back to the window (11 March to 8 April 2022) at 1 quota unit per 50 uploads. Comments are fetched only for videos that name a 2022 candidate (1 unit per 100 comments, capped per video; counts that hit the cap are reported as lower bounds). Busy channels need many upload pages to reach 2022. The output reports the API calls used.
-- **Fixed field and window.** The compared candidates are those in both the polls and the official result, chosen before looking at YouTube. A candidate no video mentions keeps zero YouTube attention and stays in every comparison. `evaluate` ignores videos published outside [11 March 2022, cutoff) and reports how many.
+- **Collection.** Walks each channel's uploads back to the window (the 30 days before the 8 April 2022 cutoff, so the 7-, 14- and 30-day lookbacks are all covered) at 1 quota unit per 50 uploads. Comments are fetched only for videos that name a 2022 candidate (1 unit per 100 comments, capped per video; counts that hit the cap are reported as lower bounds). Busy channels need many upload pages to reach 2022. The output reports the API calls used.
+- **Fixed field and window.** The compared candidates are those in both the polls and the official result, chosen before looking at YouTube. A candidate no video mentions keeps zero YouTube attention and stays in every comparison. `evaluate` ignores videos published outside [cutoff − 30 days, cutoff) and reports how many.
 - **Capped comment counts are excluded by default.** Comments are paged newest first, so a video still commented after the vote can hit `--max-comment-pages` before reaching 2022, and its pre-cutoff count is only a lower bound. The videos affected are the ones that stayed popular, so the bias isn't random. `evaluate` leaves them out and lists how many per candidate; `--include-capped` scores them as lower bounds. Neither choice is neutral (excluding also removes those videos from a candidate's attention), so the evaluation always reports the other choice's YouTube error as a sensitivity check.
 - **Duplicates are resolved with time-correct reach.** When the same clip appears twice, the ranker keeps the copy with the larger `reach_field` (pre-cutoff comments in the backtest), never today's view count.
 - **Insufficient data is reported, not scored.** If no pre-election comments were captured on any in-window video about a candidate (for example, because the comment page cap ran out before reaching 2022), `evaluate` reports only the poll and equal-shares baselines and marks the YouTube and blend figures unavailable (`n/a` on screen, `null` in `--json`).

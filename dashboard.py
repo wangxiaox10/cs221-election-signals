@@ -118,17 +118,103 @@ def render_poll_reference(meta: dict | None) -> str:
     avg_head = "Moyenne<br><span class=\"sub\">pondérée</span>" if polls else "Moyenne<br><span class=\"sub\">des sondages</span>"
     est_head = '<th class="num">Score<br><span class="sub">YouTube exploratoire</span></th>' if est else ""
     return (f'<div class="card" id="poll-reference"><h2>Sondages publiés de référence</h2>'
-            f'<p class="sub">{lead} Source : {source}.{note}</p><div class="scroll">'
+            f'<p class="sub">{lead} Source : {source}. Ces sondages ont leur propre fenêtre et ne suivent pas le sélecteur de période.{note}</p><div class="scroll">'
             f'<table class="poll-reference-table"><thead><tr><th>Candidat</th>{head}<th class="num">{avg_head}</th>'
             f'{est_head}</tr></thead><tbody>{"".join(body)}</tbody></table></div></div>')
 
 
-def build_dashboard(rows, ranking, calib=None, meta=None) -> str:
-    data = prepare(rows, ranking, calib, meta)
-    title = _html.escape((meta or {}).get("title", "Présidentielle 2027 — signaux YouTube"))
+def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_window=None, backtest=None) -> str:
+    """Two tabs: the current outlook (one precomputed view per lookback window) and the Historical
+    Backtests tab (a saved backtest_report.py report, or the official-results-only fallback).
+
+    Without `windows`, the single (rows, ranking, calib, meta) view becomes the only window. Every
+    window's data is bundled, so switching is immediate and offline, and a window that wasn't
+    collected carries only its dates and state, never another window's numbers."""
+    meta = meta or {}
+    if windows is None:
+        w = str(meta.get("window_days", 30))
+        windows = {w: {**prepare(rows, ranking, calib, meta), "days": int(w), "start": meta.get("window_start"),
+                       "end": meta.get("window_end"), "state": meta.get("window_state", "complete")}}
+        default_window = w
+    if backtest is None:
+        from backtest_report import empty_report
+        backtest = empty_report()
+    title = _html.escape(meta.get("title", "Présidentielle 2027 — signaux YouTube"))
+    data = {"title": meta.get("title", "Présidentielle 2027 — signaux YouTube"), "windows": windows,
+            "default_window": str(default_window or next(iter(windows))), "backtest": backtest,
+            "demo": bool(meta.get("demo"))}
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", title).replace("__POLL_REFERENCE__", render_poll_reference(meta))
             .replace("__DATA__", payload))
+
+
+HIST_JS = r'''// ---------------------------------------------------------------- historical backtests (saved aggregates)
+const METHOD_LABEL = {uniform: 'Parts égales', attention: 'Attention YouTube', attention_stance: 'Attention × soutien'};
+const METHOD_SLOT = {uniform: 'var(--sx)', attention: 'var(--s0)', attention_stance: 'var(--s1)'};
+const pts = (x) => x == null ? '—' : (x > 0 ? '+' : '') + fmt(x) + ' pts';
+function renderHist(B, w){
+  const host = document.getElementById('hist'); host.innerHTML = '';
+  const E = B.election || {}, W = (B.windows || {})[w];
+  host.appendChild($(`<div><h2>${esc(E.label || 'Backtest')}</h2><p class="sub">Unité de comparaison : ${esc(E.unit || 'candidat')} · vote le ${esc(E.vote_date || '?')} · seuil ${esc(dt(E.cutoff))} · cible : résultat officiel (${esc(E.official_source || '?')}).</p></div>`));
+  if (B.status === 'missing') host.appendChild($(`<div class="banner" id="hist-missing"><b>Aucun backtest enregistré</b> (${esc(B.reason || '')}). Seuls les résultats officiels et la base « parts égales » sont affichés. Pour le générer : <code>python backtest_2022.py collect</code>, <code>python stance.py fetch --candidates 2022 --before 2022-04-08T22:00:00Z</code>, puis <code>python backtest_report.py</code> (voir README).</div>`));
+  if (!W) { host.appendChild($(`<div class="banner" id="hist-window-missing"><b>Fenêtre de ${esc(w)} jours absente du backtest enregistré.</b> Aucun résultat d'une autre fenêtre n'est affiché à la place.</div>`)); CURRENT_DRAW = null; return; }
+  if (W.state === 'partial') host.appendChild($(`<div class="banner" id="hist-partial"><b>Fenêtre partiellement couverte</b> : la collecte commence le ${esc(dt(W.covered_from))}, après le début de la fenêtre (${esc(dt(W.start))}).</div>`));
+  if (W.state === 'empty') host.appendChild($(`<div class="banner" id="hist-empty"><b>Aucune vidéo collectée dans cette fenêtre.</b></div>`));
+  const U = W.unavailable || {};
+  if (Object.keys(U).length) host.appendChild($(`<div class="banner" id="hist-unavailable"><b>Sorties indisponibles pour cette fenêtre :</b><ul style="margin:4px 0 0 18px;padding:0">${Object.entries(U).map(([k,v])=>`<li>${esc(METHOD_LABEL[k]||k)} — ${esc(v)}</li>`).join('')}</ul></div>`));
+  const Mt = W.methods || {}, names = Object.keys(W.official).sort((a,b)=>W.official[b]-W.official[a]);
+  const tiles = $(`<div class="tiles"></div>`); host.appendChild(tiles);
+  const add = (k, v, n, id) => tiles.appendChild($(`<div class="tile"${id?` id="${id}"`:''}><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n||''}</div></div>`));
+  ['uniform','attention','attention_stance'].forEach(m => add(`Erreur moyenne · ${METHOD_LABEL[m]}`, Mt[m] ? fmt(Mt[m].mae)+' pts' : '—',
+    Mt[m] ? (Mt[m].spearman == null ? 'ordre : sans objet' : `ρ de Spearman ${fmt(Mt[m].spearman,2)}`) : 'indisponible', `mae-${m}`));
+  if (W.poll_reference) add('Référence · sondages', fmt(W.poll_reference.mae)+' pts', 'séparée, hors méthodes', 'mae-polls');
+  const CV = W.coverage;
+  if (CV) {
+    const gaps = CV.collection_gaps || [];
+    host.appendChild($(`<div class="card" id="hist-coverage"><h2>Couverture</h2><p class="sub">${CV.channels} chaînes · ${CV.videos} vidéos dans la fenêtre (${CV.videos_scored} retenues, ${CV.capped_excluded} écartées car leur décompte de commentaires est tronqué) · ${CV.eligible_comments} commentaires antérieurs au seuil${CV.stance_commenters_expressed != null ? ` · ${CV.stance_commenters_expressed} commentateurs ayant pris position` : ''}.${(CV.candidates_without_videos||[]).length ? ` <b>Sans vidéo :</b> ${CV.candidates_without_videos.map(esc).join(', ')} (gardés, part 0).` : ''}${gaps.length ? ` <b>Lacunes de collecte :</b> ${gaps.map(g=>`${esc(g.channel)} (${esc(g.status)})`).join(', ')}.` : ' Aucune lacune de collecte signalée.'}</p></div>`));
+  }
+  const chart = $(`<div class="card" id="hist-chart"><h2>Estimations vs résultat officiel</h2><p class="sub">Part estimée par chaque méthode, renormalisée sur les ${names.length} candidats officiels ; le trait noir est le résultat officiel.</p><div class="chart"></div></div>`);
+  host.appendChild(chart);
+  const shown = ['attention','attention_stance'].filter(m=>Mt[m]);
+  function drawHist(){
+    const h = chart.querySelector('.chart'); h.innerHTML = '';
+    h.appendChild($(`<div class="legend"><span><i style="background:var(--text-primary)"></i>Officiel</span>${shown.map(m=>`<span><i style="background:${METHOD_SLOT[m]}"></i>${METHOD_LABEL[m]}</span>`).join('')}<span><i style="background:var(--sx)"></i>Parts égales (${fmt(100/names.length)} %)</span></div>`));
+    const Wd = h.clientWidth || 600, rowH = 28, L = Math.min(170, Wd*0.38), Rm = 20, T = 6, H = T + names.length*rowH + 24, svg = el('svg',{width:Wd,height:H},h);
+    const vmax = Math.max(...names.map(n=>Math.max(W.official[n], ...shown.map(m=>Mt[m].shares[n])))), sc = niceScale(vmax), x = v => L + (Wd-L-Rm)*v/sc.max;
+    for (let i=0;i<=sc.k;i++){ const v=sc.step*i, X=x(v); el('line',{x1:X,x2:X,y1:T,y2:H-20,stroke:'var(--grid)'},svg); txt(svg,X,H-6,tickFmt(v,sc.step)+' %',{'text-anchor':'middle'}); }
+    el('line',{x1:x(100/names.length),x2:x(100/names.length),y1:T,y2:H-20,stroke:'var(--sx)','stroke-dasharray':'4 3'},svg);
+    names.forEach((n,i)=>{ const cy = T + i*rowH + rowH/2;
+      txt(svg, L-8, cy+4, n, {'text-anchor':'end', class:'lbl'});
+      el('line',{x1:x(W.official[n]),x2:x(W.official[n]),y1:cy-8,y2:cy+8,stroke:'var(--text-primary)','stroke-width':2.5},svg);
+      shown.forEach((m,k)=> el('circle',{cx:x(Mt[m].shares[n]),cy:cy+(k?3:-3),r:5,fill:METHOD_SLOT[m],stroke:'var(--surface-1)','stroke-width':1.5},svg));
+      const hit = el('rect',{x:0,y:cy-rowH/2,width:Wd,height:rowH,fill:'transparent'},svg);
+      hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(n)}</b>Officiel ${fmt(W.official[n])} % (rang ${W.official_ranks[n]})${shown.map(m=>`<br>${METHOD_LABEL[m]} ${fmt(Mt[m].shares[n])} % (${pts(Mt[m].errors[n])})`).join('')}`));
+      hit.addEventListener('mouseleave',hideTip); });
+  }
+  const tbl = $(`<div class="card" id="hist-table"><h2>Candidat par candidat</h2><p class="sub">Erreur = estimation − officiel, en points. Δ soutien = effet du soutien des commentateurs par rapport à l'attention seule.</p><div class="scroll"></div></div>`);
+  host.appendChild(tbl);
+  const AS = Mt.attention_stance, P = W.poll_reference;
+  const cellM = (m, n) => Mt[m] ? `<td class="num">${fmt(Mt[m].shares[n])} %</td><td class="num">${pts(Mt[m].errors[n])}</td>` : `<td class="num">—</td><td class="num">—</td>`;
+  tbl.querySelector('.scroll').innerHTML = `<table><thead><tr><th>Candidat</th><th class="num">Officiel</th><th class="num">Rang</th>${['uniform','attention','attention_stance'].map(m=>`<th class="num" colspan="2">${METHOD_LABEL[m]}</th>`).join('')}<th class="num">Δ soutien</th>${P?'<th class="num">Sondages (réf.)</th>':''}</tr></thead><tbody>${
+    names.map(n=>`<tr data-candidate="${esc(n)}"><td>${esc(n)}</td><td class="num"><b>${fmt(W.official[n])} %</b></td><td class="num">${W.official_ranks[n]}</td>${['uniform','attention','attention_stance'].map(m=>cellM(m,n)).join('')}<td class="num">${AS ? pts(AS.stance_effect[n]) : '—'}</td>${P?`<td class="num">${fmt(P.shares[n])} %</td>`:''}</tr>`).join('')
+  }</tbody><tfoot><tr><td><b>Erreur moyenne</b></td><td></td><td></td>${['uniform','attention','attention_stance'].map(m=>`<td></td><td class="num"><b>${Mt[m] ? fmt(Mt[m].mae)+' pts' : '—'}</b></td>`).join('')}<td></td>${P?`<td class="num">${fmt(P.mae)} pts</td>`:''}</tr></tfoot></table>`;
+  if (Mt.attention && AS) {
+    const d = AS.mae - Mt.attention.mae;
+    tbl.appendChild($(`<p class="sub" id="stance-effect" style="margin-top:6px">Effet du soutien des commentateurs : erreur moyenne ${fmt(Mt.attention.mae)} → ${fmt(AS.mae)} pts (${d < 0 ? 'amélioration' : d > 0 ? 'dégradation' : 'sans changement'} de ${fmt(Math.abs(d))} pt).</p>`));
+  }
+  const Pm = B.parameters || {}, I = B.inputs || {};
+  host.appendChild($(`<div class="card how" id="hist-how"><h2>Comment fonctionne ce backtest</h2><ul>
+    <li><b>Fenêtre et seuil.</b> Vidéos publiées entre le ${esc(dt(W.start))} et le ${esc(dt(W.cutoff))}, début du silence électoral. Rien de postérieur n'est utilisé.</li>
+    <li><b>Attribution.</b> Une vidéo est attribuée aux candidats de 2022 que nomment son titre et sa description (liste de 2022) ; une vidéo sur plusieurs candidats est partagée entre eux.</li>
+    <li><b>Attention.</b> Mêmes réglages que le tableau en direct, mais la portée est le nombre de commentaires publiés avant le seuil : vues et likes d'époque ne sont pas récupérables (les totaux d'aujourd'hui incluent l'après-élection). L'engagement est donc désactivé. Les vidéos dont le décompte est tronqué sont écartées.</li>
+    <li><b>Soutien des commentateurs.</b> Commentaires publiés avant le seuil, ceux modifiés après sont exclus. Classifieur ${esc(I.stance_backend || '—')} ; un avis par commentateur et par candidat (majorité de ses commentaires).</li>
+    <li><b>Des scores aux parts.</b> Attention seule : part d'attention. Combinée : attention<sup>α</sup> × (soutien ramené vers la moyenne ÷ soutien moyen)<sup>β</sup> avec α = ${esc(Pm.alpha ?? 1)}, β = ${esc(Pm.beta ?? 1)} et ${esc(Pm.prior_strength ?? 20)} pseudo-commentateurs. Les deux sont renormalisées à 100 % sur les candidats officiels ; un candidat sans vidéo garde 0.</li>
+    <li><b>Ajustement ou test ?</b> ${Pm.fit === false ? esc(Pm.fit_note || 'Paramètres fixés à l\'avance : test rétrospectif, aucun réglage sur le résultat.') : Pm.fit === true ? '<b>Paramètres choisis avec le résultat de 2022 : ceci est un ajustement, pas un test.</b>' : 'Aucun backtest enregistré.'}</li>
+    <li><b>Une élection, un test.</b> Un seul scrutin rétrospectif ne prouve pas que la méthode prévoit : c'est une vérification, pas une validation.</li>
+    <li><b>Différences avec le tableau en direct.</b> Portée = commentaires avant le seuil (pas les vues), engagement désactivé, liste de candidats de 2022, comparaison au résultat officiel plutôt qu'aux sondages.${I.polls ? ' Les sondages ne sont qu\'une référence séparée.' : ' Aucun sondage n\'est utilisé.'}</li>
+  </ul></div>`));
+  CURRENT_DRAW = drawHist; drawHist();
+}'''
 
 
 TEMPLATE = r"""<!DOCTYPE html>
@@ -175,16 +261,25 @@ table{min-width:760px}
 a{color:var(--s0)}
 .scroll{overflow-x:auto}
 details{margin-top:8px;font-size:12px;color:var(--text-secondary)}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:8px 0 4px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border)}
+.tabs button{font:inherit;background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--text-secondary);cursor:pointer}
+.tabs button[aria-selected="true"]{color:var(--text-primary);border-bottom-color:var(--s0);font-weight:600}
+select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)}
+.how li{margin:4px 0}.how{font-size:13px;color:var(--text-primary)}
+.pos{color:var(--neg)}.neg{color:var(--pos)}
 @media (max-width:520px){.viz-root{padding:12px}.grid2{grid-template-columns:1fr}}
 </style></head>
-<body><div class="viz-root"><div class="wrap" id="app"></div><div class="wrap" id="static-cards">__POLL_REFERENCE__</div><div class="tip" id="tip"></div></div>
+<body><div class="viz-root"><div class="wrap" id="shell"></div><div class="wrap" id="app" role="tabpanel" aria-labelledby="tab-live"></div><div class="wrap" id="hist" role="tabpanel" aria-labelledby="tab-hist" hidden></div><div class="wrap" id="static-cards">__POLL_REFERENCE__</div><div class="tip" id="tip"></div></div>
 <script>
-const D = __DATA__;
+const ALL = __DATA__;
+let CURRENT_DRAW = null;
 const $ = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const short = (c) => c === 'Other' ? 'Autres' : c.split(' ').slice(1).join(' ') || c;
 const col = (slot) => slot >= 0 ? `var(--s${slot})` : 'var(--sx)';
 const fmt = (x, d=1) => (x == null || isNaN(x)) ? '—' : Number(x).toFixed(d);
+const dt = (iso) => { if (!iso) return '—'; const d = new Date(iso); return isNaN(d) ? String(iso) : d.toISOString().slice(0,16).replace('T',' ') + ' UTC'; };
 const fmtN = (x) => x >= 1e6 ? (x/1e6).toFixed(1)+' M' : x >= 1e3 ? Math.round(x/1e3)+' k' : String(x);
 const tip = document.getElementById('tip');
 function showTip(e, html){ tip.innerHTML = html; tip.style.display='block';
@@ -201,12 +296,22 @@ function niceScale(v, n=4){ v = Math.max(v, 1e-9); const raw = v/n, p = Math.pow
   const step = [1,2,5,10].map(m=>m*p).find(s=>s>=raw); const k = Math.ceil(v/step - 1e-9); return {max: k*step, step, k}; }
 function tickFmt(v, step){ return step >= 1 ? fmt(v,0) : fmt(v,1); }
 
-// ---------------------------------------------------------------- layout
-const app = document.getElementById('app'), M = D.meta || {}, R = D.ranking, C = D.calib;
-app.appendChild($(`<div><h1>${esc(M.title || 'Présidentielle 2027 — signaux YouTube')}</h1>
- <p class="sub">Généré le ${esc(M.generated_at || '')} · fenêtre ${esc(M.window_days ?? '?')} jours ·
- ${D.n_videos} vidéos · ${D.n_channels} chaînes</p></div>`));
-if (M.demo) app.appendChild($(`<div class="banner"><b>Données de démonstration.</b> Vidéos et sondage fictifs, générés pour montrer le tableau de bord — aucun chiffre ici n'est réel.</div>`));
+// ---------------------------------------------------------------- current outlook (one lookback window)
+function renderLive(D){
+const app = document.getElementById('app');
+{ const keep = document.getElementById('poll-reference'); if (keep) document.getElementById('static-cards').appendChild(keep); }
+app.innerHTML = '';
+if (!D || D.state === 'not_collected') {
+  app.appendChild($(`<div class="banner" id="window-unavailable"><b>Fenêtre non collectée.</b> ${esc(D ? D.reason : 'aucune donnée')}${D ? `<br><span class="sub">Fenêtre demandée : du ${esc(dt(D.start))} au ${esc(dt(D.end))}. Aucun résultat d'une autre fenêtre n'est affiché à la place.</span>` : ''}</div>`));
+  { const pc = document.getElementById('poll-reference'); if (pc) app.appendChild(pc); }
+  CURRENT_DRAW = null; return;
+}
+const M = D.meta || {}, R = D.ranking, C = D.calib;
+app.appendChild($(`<div><p class="sub">Généré le ${esc(M.generated_at || '')} · ${D.n_videos} vidéos attribuées · ${D.n_channels} chaînes</p></div>`));
+if (D.state === 'partial') app.appendChild($(`<div class="banner" id="window-partial"><b>Fenêtre partiellement couverte</b> : certaines chaînes n'atteignent pas le début de la fenêtre (voir « Couverture des chaînes »).</div>`));
+if (D.state === 'empty') app.appendChild($(`<div class="banner" id="window-empty"><b>Aucune vidéo sur un candidat dans cette fenêtre.</b></div>`));
+if (M.stance_unavailable) app.appendChild($(`<div class="banner" id="stance-unavailable"><b>Soutien des commentateurs indisponible pour cette fenêtre</b> : ${esc(M.stance_unavailable)}.</div>`));
+if (ALL.demo) app.appendChild($(`<div class="banner"><b>Données de démonstration.</b> Vidéos et sondage fictifs, générés pour montrer le tableau de bord — aucun chiffre ici n'est réel.</div>`));
 app.appendChild($(`<div class="banner">Ce tableau mesure l'<b>attention</b> sur YouTube, pas l'intention de vote. Les parts « modèle » ne deviennent comparables aux sondages qu'après calibration.</div>`));
 
 const lead = R[0], tiles = $(`<div class="tiles"></div>`);
@@ -395,7 +500,43 @@ function drawEstimate(host){
 }
 
 function drawAll(){ drawShare(cShare); if (cPoll) drawPoll(cPoll); if (cEst) drawEstimate(cEst); if (cStance) drawStance(cStance); drawTrend(cTrend); drawHeat(cHeat); }
-drawAll(); drawTable();
-let rt; addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(drawAll, 120); });
+CURRENT_DRAW = drawAll; drawAll(); drawTable();
+}
+
+__HIST_JS__
+
+// ---------------------------------------------------------------- shell: tabs + lookback
+const BT = ALL.backtest || {windows:{}};
+const WINDOWS = [...new Set([...Object.keys(ALL.windows), ...Object.keys(BT.windows || {})])].map(Number).sort((a,b)=>a-b).map(String);
+let TAB = (location.hash === '#historique') ? 'hist' : 'live';
+let WIN = WINDOWS.includes(String(ALL.default_window)) ? String(ALL.default_window) : WINDOWS[WINDOWS.length-1];
+const shell = document.getElementById('shell');
+shell.appendChild($(`<div><h1>${esc(ALL.title)}</h1>
+  <div class="bar"><div class="tabs" role="tablist">
+    <button role="tab" id="tab-live" aria-controls="app">Perspectives 2027</button>
+    <button role="tab" id="tab-hist" aria-controls="hist">Rétrospectives (backtests)</button></div>
+  <label>Période : <select id="lookback">${WINDOWS.map(w=>`<option value="${w}">${w} derniers jours</option>`).join('')}</select></label></div>
+  <p class="sub" id="window-dates"></p></div>`));
+const sel = shell.querySelector('#lookback');
+function windowFor(tab){ return tab === 'live' ? ALL.windows[WIN] : (BT.windows || {})[WIN]; }
+function show(){
+  sel.value = WIN;
+  document.getElementById('tab-live').setAttribute('aria-selected', TAB === 'live');
+  document.getElementById('tab-hist').setAttribute('aria-selected', TAB === 'hist');
+  document.getElementById('app').hidden = TAB !== 'live';
+  document.getElementById('hist').hidden = TAB !== 'hist';
+  const W = windowFor(TAB), label = TAB === 'live' ? 'données jusqu\'au' : 'seuil pré-électoral';
+  document.getElementById('window-dates').innerHTML = W
+    ? `Fenêtre de ${esc(WIN)} jours : du <b id="win-start">${esc(dt(W.start))}</b> au <b id="win-end">${esc(dt(W.end || W.cutoff))}</b> (${label})`
+    : `Fenêtre de ${esc(WIN)} jours : indisponible pour cet onglet`;
+  hideTip();
+  if (TAB === 'live') renderLive(W); else renderHist(BT, WIN);
+}
+document.getElementById('tab-live').addEventListener('click', ()=>{ TAB = 'live'; history.replaceState(null, '', '#perspectives'); show(); });
+document.getElementById('tab-hist').addEventListener('click', ()=>{ TAB = 'hist'; history.replaceState(null, '', '#historique'); show(); });
+sel.addEventListener('change', ()=>{ WIN = sel.value; show(); });
+show();
+let rt; addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(()=>{ if (CURRENT_DRAW) CURRENT_DRAW(); }, 120); });
 </script></body></html>
 """
+TEMPLATE = TEMPLATE.replace("__HIST_JS__", HIST_JS)

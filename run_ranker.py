@@ -133,6 +133,32 @@ def coverage(videos, days, capped=()):
     return out
 
 
+LOOKBACK_WINDOWS = (7, 14, 30)
+
+
+def _ts(v) -> datetime:
+    return datetime.fromisoformat(v["snippet"]["publishedAt"].replace("Z", "+00:00"))
+
+
+def _iso(t: datetime) -> str:
+    return t.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def snapshot_anchor(videos, as_of: str | None = None) -> datetime:
+    """End of every live lookback window: --as-of if given, else the newest collected video (the data
+    snapshot), else now. Anchoring on the data rather than the clock keeps a re-ranked old
+    collection from showing empty recent windows."""
+    if as_of:
+        t = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    return max((_ts(v) for v in videos), default=datetime.now(timezone.utc))
+
+
+def in_lookback(v, start: datetime, end: datetime) -> bool:
+    """Live window membership: published in [start, end] (the anchor itself is a collected video)."""
+    return start <= _ts(v) <= end
+
+
 def load_polls(path):
     raw = json.load(open(path, encoding="utf-8"))
     polls = {k: float(v) for k, v in raw.items() if not k.startswith("_") and v is not None}
@@ -167,6 +193,13 @@ def main(argv=None):
     ap.add_argument("--estimate-prior-strength", type=float, default=20.0, metavar="K",
                     help="pseudo-commenters shrinking each candidate's support toward the average (default 20)")
     ap.add_argument("--summary", help="write a JSON summary (ranking, poll comparison, coverage) to this path")
+    ap.add_argument("--windows", default=",".join(map(str, LOOKBACK_WINDOWS)),
+                    help="lookback windows in days for the dashboard selector (default 7,14,30); "
+                         "windows longer than --days are marked not collected")
+    ap.add_argument("--as-of", help="end of the lookback windows (ISO time); default: the newest collected video")
+    ap.add_argument("--stance-labels", help="per-comment labels from stance.py classify --labels-out, "
+                                            "so comment stance follows the selected window")
+    ap.add_argument("--backtest", help="saved historical backtest (backtest_report.py) for the Historical tab")
     args = ap.parse_args(argv)
 
     capped = set()
@@ -195,18 +228,108 @@ def main(argv=None):
         if args.save:
             json.dump(videos, open(args.save, "w", encoding="utf-8"), ensure_ascii=False)
 
-    cov = coverage(videos, args.days, capped)
-    short = [c for c in cov if c["truncated"]]
+    anchor = snapshot_anchor(videos, args.as_of)
+    windows = sorted({int(w) for w in args.windows.split(",") if w.strip()})
+    available = [w for w in windows if w <= args.days]
+    default_w = 30 if 30 in available else (max(available) if available else args.days)
+    if default_w not in windows:
+        windows = sorted(set(windows) | {default_w})
+    polls = load_polls(args.polls) if args.polls else None
+    stance_json = json.load(open(args.stance, encoding="utf-8")) if args.stance else None
+    labels = None
+    if args.stance_labels:
+        raw = json.load(open(args.stance_labels, encoding="utf-8"))
+        labels = raw["labels"] if isinstance(raw, dict) else raw
+    poll_reference = None
+    if args.polls and polls:
+        from polls import reference_polls
+        raw_polls = json.load(open(args.polls, encoding="utf-8"))
+        poll_reference = {"source": raw_polls.get("_source", ""), "as_of": raw_polls.get("_as_of", ""),
+                          "average": polls, "polls": reference_polls(raw_polls, 3)}
+
+    views = {w: window_view(videos, w, anchor, args, capped, polls, stance_json, labels) for w in windows}
+    main_view = views[default_w]
+    if main_view["state"] == "not_collected":
+        sys.exit(f"no lookback window fits the {args.days}-day collection")
+    ranker, rows, ranking = main_view["_ranker"], main_view["_rows"], main_view["_ranking"]
+    calib, calib_status = main_view["_calib"], main_view["calib_status"]
+    short = [c for c in main_view["coverage"] if c["truncated"]]
     if short:
         print("\nWarning: these channels cover less than the window, so they are under-weighted:", file=sys.stderr)
         for c in short:
-            print(f"  {c['channel'][:30]:<30} {c['videos']:5} videos, {c['days_covered']} of {args.days} days",
+            print(f"  {c['channel'][:30]:<30} {c['videos']:5} videos, {c['days_covered']} of {default_w} days",
                   file=sys.stderr)
+    if calib_status and not calib_status["available"]:
+        print(f"\npoll calibration unavailable: {calib_status['reason']}", file=sys.stderr)
+    print_report(ranking, calib)
 
+    if args.html:
+        from dataclasses import asdict
+        from dashboard import build_dashboard, prepare
+        common = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "config": asdict(ranker.cfg),
+                  "n_fetched": len(videos), "collection_days": args.days, "anchor": _iso(anchor)}
+        if poll_reference:
+            common["poll_reference"] = poll_reference
+        payload = {}
+        for w, view in views.items():
+            if view["state"] == "not_collected":
+                payload[str(w)] = {k: view[k] for k in ("days", "start", "end", "state", "reason")}
+                continue
+            meta = {**common, **window_meta(view, args)}
+            payload[str(w)] = {**prepare(view["_rows"], view["_ranking"], view["_calib"], meta),
+                               "days": w, "start": view["start"], "end": view["end"], "state": view["state"]}
+        from backtest_report import load_report
+        backtest = load_report(args.backtest)
+        with open(args.html, "w", encoding="utf-8") as f:
+            f.write(build_dashboard(rows, ranking, calib, {**common, **window_meta(main_view, args)},
+                                    windows=payload, default_window=default_w, backtest=backtest))
+        print(f"\ndashboard written to {args.html}")
+
+    if args.summary:
+        summary = {
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "window_days": default_w, "window_start": main_view["start"], "window_end": main_view["end"],
+            "videos_fetched": len(videos), "videos_attributed": len(rows),
+            "ranking": _ranking_summary(ranking),
+            "poll_comparison": calib and {k: calib[k] for k in ("alpha", "mae_points", "loo_mae_points",
+                                                                "spearman", "kendall_tau", "baselines_mae", "table")},
+            "truncated_channels": [c["channel"] for c in short],
+            "windows": {str(w): ({k: v[k] for k in ("days", "start", "end", "state", "reason")}
+                                 if v["state"] == "not_collected" else
+                                 {"days": w, "start": v["start"], "end": v["end"], "state": v["state"],
+                                  "videos": v["n_videos"], "videos_attributed": len(v["_rows"]),
+                                  "stance": v["stance_source"], "ranking": _ranking_summary(v["_ranking"])})
+                        for w, v in views.items()},
+        }
+        if poll_reference:
+            summary["poll_reference"] = poll_reference
+        if calib_status:
+            summary["poll_calibration"] = calib_status
+        if main_view.get("stance") is not None:
+            summary["comment_support_rank"] = main_view["stance_rank"]
+            summary["vote_estimate"] = main_view["vote_estimate"]
+        with open(args.summary, "w", encoding="utf-8") as f:
+            json.dump(summary, f, ensure_ascii=False, indent=2)
+
+
+def _ranking_summary(ranking):
+    return [{"rank": i, "candidate": r["candidate"], "share": round(100 * r["share"], 2),
+             "ci90": [round(100 * x, 2) for x in r["ci90"]], "p_top1": round(r["p_top1"], 3),
+             "videos": r["n_videos"]} for i, r in enumerate(ranking, 1)]
+
+
+def window_view(videos, w, anchor, args, capped, polls, stance_json, labels) -> dict:
+    """Everything window-dependent for one lookback window ending at `anchor`."""
+    start = anchor - timedelta(days=w)
+    view = {"days": w, "start": _iso(start), "end": _iso(anchor)}
+    if w > args.days:
+        return {**view, "state": "not_collected",
+                "reason": f"la collecte ne couvre que {args.days} jours (relancer avec --days {w})"}
+    vw = [v for v in videos if in_lookback(v, start, anchor)]
     ranker = CandidateRanker()
-    rows = ranker.video_table(videos)
-    ranking = ranker.rank(videos, rows=rows)
-    polls = load_polls(args.polls) if args.polls else None
+    rows = ranker.video_table(vw, now=anchor)
+    ranking = ranker.rank(vw, now=anchor, rows=rows)
+    cov = coverage(vw, w, capped)
     calib, calib_status = None, None
     if polls:
         # the legacy attention-vs-poll calibration needs 3 shared candidates; with fewer it is
@@ -220,57 +343,42 @@ def main(argv=None):
                             "missing_youtube": [n for n in polls if n not in shared],
                             "reason": f"{len(shared)} polled candidate(s) with YouTube data; "
                                       f"the attention-vs-poll calibration needs {MIN_CALIBRATION_OVERLAP}"}
-            print(f"\npoll calibration unavailable: {calib_status['reason']}", file=sys.stderr)
-    print_report(ranking, calib)
-    poll_reference = None
-    if args.polls and polls:
-        from polls import reference_polls
-        raw_polls = json.load(open(args.polls, encoding="utf-8"))
-        poll_reference = {"source": raw_polls.get("_source", ""), "as_of": raw_polls.get("_as_of", ""),
-                          "average": polls, "polls": reference_polls(raw_polls, 3)}
+    stance, stance_source, stance_unavailable = None, None, None
+    if labels is not None:
+        from stance import aggregate_labels
+        stance = {"_backend": (stance_json or {}).get("_backend", "?"),
+                  "candidates": aggregate_labels(labels, {v["id"] for v in vw})}
+        stance_source = "labels"
+    elif stance_json is not None:
+        if w == args.days:                    # stance.json covers the whole collection: only that window
+            stance, stance_source = stance_json, "collection"
+        else:
+            stance_unavailable = (f"le soutien des commentateurs n'est calculé que sur la collecte entière "
+                                  f"({args.days} jours) ; relancer avec --stance-labels pour chaque fenêtre")
+    view.update({"state": "empty" if not rows else "partial" if any(c["truncated"] for c in cov) else "complete",
+                 "coverage": cov, "n_videos": len(vw), "calib_status": calib_status,
+                 "stance": stance, "stance_source": stance_source, "stance_unavailable": stance_unavailable,
+                 "_ranker": ranker, "_rows": rows, "_ranking": ranking, "_calib": calib})
+    if stance is not None:
+        from estimate import combine
+        from stance import support_ranking
+        view["stance_rank"] = support_ranking(stance["candidates"], [r["candidate"] for r in ranking],
+                                              args.stance_min_expressed)
+        view["vote_estimate"] = combine(ranking, stance["candidates"], polls,
+                                        prior_strength=args.estimate_prior_strength)
+    return view
 
-    if args.html:
-        from dataclasses import asdict
-        from dashboard import build_dashboard
-        meta = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "window_days": args.days,
-                "config": asdict(ranker.cfg), "coverage": cov, "n_fetched": len(videos),
-                "poll_calibration": calib_status}
-        if poll_reference:
-            meta["poll_reference"] = poll_reference
-        if args.stance:
-            meta["stance"] = json.load(open(args.stance, encoding="utf-8"))
-            from stance import support_ranking
-            meta["stance_rank"] = support_ranking(meta["stance"]["candidates"], [r["candidate"] for r in ranking],
-                                                  args.stance_min_expressed)
-            meta["stance_min_expressed"] = args.stance_min_expressed
-            from estimate import combine
-            meta["vote_estimate"] = combine(ranking, meta["stance"]["candidates"], polls,
-                                            prior_strength=args.estimate_prior_strength)
-        with open(args.html, "w", encoding="utf-8") as f:
-            f.write(build_dashboard(rows, ranking, calib, meta))
-        print(f"\ndashboard written to {args.html}")
 
-    if args.summary:
-        summary = {
-            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "window_days": args.days, "videos_fetched": len(videos), "videos_attributed": len(rows),
-            "ranking": [{"rank": i, "candidate": r["candidate"], "share": round(100 * r["share"], 2),
-                         "ci90": [round(100 * x, 2) for x in r["ci90"]], "p_top1": round(r["p_top1"], 3),
-                         "videos": r["n_videos"]} for i, r in enumerate(ranking, 1)],
-            "poll_comparison": calib and {k: calib[k] for k in ("alpha", "mae_points", "loo_mae_points",
-                                                                "spearman", "kendall_tau", "baselines_mae", "table")},
-            "truncated_channels": [c["channel"] for c in short],
-        }
-        if poll_reference:
-            summary["poll_reference"] = poll_reference
-        if calib_status:
-            summary["poll_calibration"] = calib_status
-        if args.stance and args.html:
-            summary["comment_support_rank"] = meta["stance_rank"]
-            summary["vote_estimate"] = meta["vote_estimate"]
-        with open(args.summary, "w", encoding="utf-8") as f:
-            json.dump(summary, f, ensure_ascii=False, indent=2)
-
+def window_meta(view, args) -> dict:
+    """The dashboard meta for one window (merged over the common meta)."""
+    meta = {"window_days": view["days"], "window_start": view["start"], "window_end": view["end"],
+            "window_state": view["state"], "coverage": view["coverage"], "poll_calibration": view["calib_status"]}
+    if view.get("stance") is not None:
+        meta.update(stance=view["stance"], stance_rank=view["stance_rank"],
+                    stance_min_expressed=args.stance_min_expressed, vote_estimate=view["vote_estimate"])
+    elif view.get("stance_unavailable"):
+        meta["stance_unavailable"] = view["stance_unavailable"]
+    return meta
 
 if __name__ == "__main__":
     main()
