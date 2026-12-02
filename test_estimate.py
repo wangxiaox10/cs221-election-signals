@@ -184,10 +184,63 @@ def test_dashboard_renders_the_insufficient_state():
     assert out["fit"]["status"] == "ok" and out["table"][0]["estimate"] == 100
 
 
+def _cli_run(videos, tmp):
+    """run_ranker with --polls --stance --html --summary on a 3-candidate poll and an empty stance file."""
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    import run_ranker
+    polls = {"_source": "test", "_as_of": "2026-11-28", "_polls": [
+        {"id": "p1", "institute": "Ifop", "end": "2026-11-27", "sample": 1000, "link": "https://example.org/n.pdf",
+         "shares": {"Marine Le Pen": 33, "Jean-Luc Mélenchon": 14, "Éric Zemmour": 6}}],
+        "Marine Le Pen": 33, "Jean-Luc Mélenchon": 14, "Éric Zemmour": 6}
+    paths = {k: os.path.join(tmp, f"{k}.json") for k in ("v", "p", "s", "sum")}
+    for k, obj in (("v", videos), ("p", polls), ("s", {"_backend": "lexicon", "candidates": {}})):
+        json.dump(obj, open(paths[k], "w", encoding="utf-8"), ensure_ascii=False)
+    html = os.path.join(tmp, "d.html")
+    err = io.StringIO()
+    with redirect_stdout(io.StringIO()), redirect_stderr(err):
+        run_ranker.main(["--load", paths["v"], "--polls", paths["p"], "--stance", paths["s"],
+                         "--html", html, "--summary", paths["sum"]])
+    return open(html, encoding="utf-8").read(), json.load(open(paths["sum"], encoding="utf-8")), err.getvalue()
+
+
+def test_cli_with_polls_and_fewer_than_three_shared_candidates():
+    """PR #10 review: the legacy calibrate() raised before the dashboard was written when YouTube and
+    the poll shared < 3 candidates. Both 0 and 2 shared must succeed, keep every poll row, and mark the
+    calibration unavailable."""
+    from datetime import datetime, timedelta, timezone
+    recent = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    two = [{"id": f"v{i}", "snippet": {"title": t, "channelTitle": "franceinfo", "tags": [], "description": "",
+                                       "publishedAt": recent},
+            "statistics": {"viewCount": str(v), "likeCount": "10", "commentCount": "5"}}
+           for i, (t, v) in enumerate([("Marine Le Pen en meeting", 50000), ("Mélenchon au Bourget", 30000)])]
+    for videos, shared in (([], 0), (two, 2)):
+        html, summary, err = _cli_run(videos, tempfile.mkdtemp())
+        cal = summary["poll_calibration"]
+        assert cal["available"] is False and cal["shared"] == shared and cal["needed"] == 3
+        assert summary["poll_comparison"] is None and "calibration unavailable" in err
+        assert set(summary["poll_reference"]["average"]) == {"Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour"}
+        for name in ("Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour"):
+            assert name in html                                       # every published poll row is on the page
+        assert "Calibration attention / sondage indisponible" in html
+        ve = summary["vote_estimate"]
+        if shared == 0:
+            assert ve["fit"]["status"] == "insufficient_data"
+            assert ve["fit"]["missing_youtube"] == ["Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour"]
+        else:
+            assert ve["fit"]["status"] == "ok" and ve["fit"]["calibrated"] is False
+            assert ve["fit"]["missing_youtube"] == ["Éric Zemmour"] and ve["fit"]["verdict"] is None
+            by = {r["candidate"]: r for r in ve["table"]}
+            assert by["Éric Zemmour"]["has_youtube"] is False and by["Éric Zemmour"]["poll"] == 6
+            assert by["Marine Le Pen"]["has_youtube"] and by["Marine Le Pen"]["attention"] > 0
+            assert [r["candidate"] for r in summary["ranking"]] == ["Marine Le Pen", "Jean-Luc Mélenchon"]
+
+
 if __name__ == "__main__":
     test_shrinkage_and_missing_stance(); test_beta_zero_is_attention_only()
     test_calibration_recovers_parameters_and_judges_support(); test_poll_comparison_uses_the_polls_scale()
     test_reference_polls_picks_recent_mainstream_one_per_institute()
     test_dashboard_and_summary_include_estimate_and_reference_polls()
     test_unmatched_frontrunner_stays_in_the_evaluation(); test_empty_inputs_are_insufficient_data_not_a_crash()
-    test_dashboard_renders_the_insufficient_state(); print("all estimate tests passed")
+    test_dashboard_renders_the_insufficient_state(); test_cli_with_polls_and_fewer_than_three_shared_candidates()
+    print("all estimate tests passed")
