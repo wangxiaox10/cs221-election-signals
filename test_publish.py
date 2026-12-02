@@ -169,6 +169,38 @@ def test_deploy_config_and_workflow():
     assert "site/public/" in (root / ".gitignore").read_text(encoding="utf-8")
 
 
+def test_job_summary_reports_each_outcome():
+    """PR #26 review: a successful deploy was reported as a failure (the summary step's last
+    `[ ... ] && echo` returned 1 under bash -e). Every outcome must get the right title and exit code."""
+    import subprocess
+    root = Path(publish.__file__).resolve().parent
+    script = root / "scripts" / "deploy_summary.sh"
+    cases = {("ready", "success"): (0, "✅ Deployed to production"),
+             ("ready", "failure"): (1, "❌ Deployment to production failure"),
+             ("ready", "cancelled"): (1, "❌ Deployment to production cancelled"),
+             ("paused", "skipped"): (0, "⏸️ Not deployed (paused)"),
+             ("archived", "skipped"): (0, "⏸️ Not deployed (archived)"),
+             ("invalid", "skipped"): (0, "❌ Not deployed (invalid)"),     # the publish step already failed the job
+             ("not reached", "skipped"): (0, "❌ Not deployed (not reached)")}
+    for (status, deploy), (code, title) in cases.items():
+        out = Path(tempfile.mkdtemp()) / "summary.md"
+        env = {"PATH": os.environ.get("PATH", ""), "GITHUB_STEP_SUMMARY": str(out), "STATUS": status,
+               "DEPLOY": deploy, "TARGET": "production", "CUTOFF": "2026-12-01T15:20:28Z", "REASON": ""}
+        r = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True, text=True)
+        assert r.returncode == code, (status, deploy, r.returncode, r.stderr)
+        text = out.read_text(encoding="utf-8")
+        assert text.startswith(f"### {title}"), text
+        assert "data cutoff: 2026-12-01T15:20:28Z" in text
+    # the success line names the live URL, and a preview deploy uses the URL wrangler reports
+    out = Path(tempfile.mkdtemp()) / "s.md"
+    env.update(GITHUB_STEP_SUMMARY=str(out), STATUS="ready", DEPLOY="success", TARGET="preview",
+               DEPLOY_URL="https://election-dashboard-preview.example.workers.dev")
+    assert subprocess.run(["bash", "-e", str(script)], env=env).returncode == 0
+    assert "Live at https://election-dashboard-preview.example.workers.dev." in out.read_text(encoding="utf-8")
+    wf = (root / ".github" / "workflows" / "dashboard.yml").read_text(encoding="utf-8")
+    assert "id: deploy" in wf and "steps.deploy.outcome" in wf and "bash scripts/deploy_summary.sh" in wf
+
+
 if __name__ == "__main__":
     test_ready_site_has_only_the_approved_files()
     test_secrets_and_personal_data_block_publication()
@@ -176,4 +208,5 @@ if __name__ == "__main__":
     test_blackout_windows_and_project_end()
     test_cli_exit_codes_and_github_output()
     test_deploy_config_and_workflow()
+    test_job_summary_reports_each_outcome()
     print("all publish tests passed")

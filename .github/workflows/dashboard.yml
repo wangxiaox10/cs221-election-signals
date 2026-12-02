@@ -71,6 +71,7 @@ jobs:
           retention-days: 90
 
       - name: Deploy to Cloudflare
+        id: deploy
         if: steps.publish.outputs.status == 'ready'
         uses: cloudflare/wrangler-action@v3
         with:
@@ -82,14 +83,10 @@ jobs:
         if: always()
         env:
           STATUS: ${{ steps.publish.outputs.status || 'not reached' }}
+          DEPLOY: ${{ steps.deploy.outcome || 'skipped' }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.deployment-url }}
           CUTOFF: ${{ steps.publish.outputs.data_cutoff }}
           REASON: ${{ steps.publish.outputs.reason }}
           TARGET: ${{ inputs.target || 'production' }}
-        run: |
-          {
-            echo "### Dashboard: ${STATUS} (${TARGET})"
-            echo ""
-            echo "- data cutoff: ${CUTOFF:-n/a}"
-            [ -n "$REASON" ] && echo "- reason: ${REASON}"
-            [ "$STATUS" != "ready" ] && echo "- nothing was deployed: the last good dashboard is still online"
-          } >> "$GITHUB_STEP_SUMMARY"
+        # reports what happened; exits 1 only when a deploy was attempted and failed
+        run: bash scripts/deploy_summary.sh
