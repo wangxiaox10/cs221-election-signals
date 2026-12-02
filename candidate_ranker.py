@@ -279,6 +279,9 @@ def _kendall(a, b) -> float:
     return float(s / (n * (n - 1) / 2))
 
 
+MIN_CALIBRATION_OVERLAP = 3     # candidates shared by the ranking and the poll that calibrate() needs
+
+
 def calibrate(ranking: list[dict], polls: dict[str, float], alphas=np.linspace(0.2, 3.0, 57)) -> dict:
     """
     polls: {candidate: percent} from one poll, or an average of recent polls (recommended).
@@ -286,8 +289,8 @@ def calibrate(ranking: list[dict], polls: dict[str, float], alphas=np.linspace(0
     so the comparison is "share among these candidates".
     """
     common = [r["candidate"] for r in ranking if r["candidate"] in polls]
-    if len(common) < 3:
-        raise ValueError("need >= 3 candidates in common with the poll")
+    if len(common) < MIN_CALIBRATION_OVERLAP:
+        raise ValueError(f"need >= {MIN_CALIBRATION_OVERLAP} candidates in common with the poll")
     sc = np.array([next(r["score"] for r in ranking if r["candidate"] == c) for c in common])
     pl = np.array([polls[c] for c in common], dtype=float)
     pl = pl / pl.sum() * 100

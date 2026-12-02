@@ -25,7 +25,7 @@ import urllib.request
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from candidate_ranker import CandidateRanker, calibrate, normalize, print_report
+from candidate_ranker import MIN_CALIBRATION_OVERLAP, CandidateRanker, calibrate, normalize, print_report
 
 API = os.environ.get("YOUTUBE_API_BASE", "https://www.googleapis.com/youtube/v3/")   # override for tests
 ALLOWED_COUNTRIES = {"FR"}   # channels that declare another country are skipped
@@ -164,6 +164,8 @@ def main(argv=None):
     ap.add_argument("--stance", help="stance.json from stance.py, shown on the dashboard")
     ap.add_argument("--stance-min-expressed", type=_at_least_one, default=30, metavar="N",
                     help="commenters taking a side needed for a comment support rank (default 30)")
+    ap.add_argument("--estimate-prior-strength", type=float, default=20.0, metavar="K",
+                    help="pseudo-commenters shrinking each candidate's support toward the average (default 20)")
     ap.add_argument("--summary", help="write a JSON summary (ranking, poll comparison, coverage) to this path")
     args = ap.parse_args(argv)
 
@@ -205,20 +207,45 @@ def main(argv=None):
     rows = ranker.video_table(videos)
     ranking = ranker.rank(videos, rows=rows)
     polls = load_polls(args.polls) if args.polls else None
-    calib = calibrate(ranking, polls) if polls else None
+    calib, calib_status = None, None
+    if polls:
+        # the legacy attention-vs-poll calibration needs 3 shared candidates; with fewer it is
+        # unavailable, but the published polls and the score's insufficient/missing states still render
+        shared = [r["candidate"] for r in ranking if r["candidate"] in polls]
+        if len(shared) >= MIN_CALIBRATION_OVERLAP:
+            calib = calibrate(ranking, polls)
+            calib_status = {"available": True, "shared": len(shared)}
+        else:
+            calib_status = {"available": False, "shared": len(shared), "needed": MIN_CALIBRATION_OVERLAP,
+                            "missing_youtube": [n for n in polls if n not in shared],
+                            "reason": f"{len(shared)} polled candidate(s) with YouTube data; "
+                                      f"the attention-vs-poll calibration needs {MIN_CALIBRATION_OVERLAP}"}
+            print(f"\npoll calibration unavailable: {calib_status['reason']}", file=sys.stderr)
     print_report(ranking, calib)
+    poll_reference = None
+    if args.polls and polls:
+        from polls import reference_polls
+        raw_polls = json.load(open(args.polls, encoding="utf-8"))
+        poll_reference = {"source": raw_polls.get("_source", ""), "as_of": raw_polls.get("_as_of", ""),
+                          "average": polls, "polls": reference_polls(raw_polls, 3)}
 
     if args.html:
         from dataclasses import asdict
         from dashboard import build_dashboard
         meta = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "window_days": args.days,
-                "config": asdict(ranker.cfg), "coverage": cov, "n_fetched": len(videos)}
+                "config": asdict(ranker.cfg), "coverage": cov, "n_fetched": len(videos),
+                "poll_calibration": calib_status}
+        if poll_reference:
+            meta["poll_reference"] = poll_reference
         if args.stance:
             meta["stance"] = json.load(open(args.stance, encoding="utf-8"))
             from stance import support_ranking
             meta["stance_rank"] = support_ranking(meta["stance"]["candidates"], [r["candidate"] for r in ranking],
                                                   args.stance_min_expressed)
             meta["stance_min_expressed"] = args.stance_min_expressed
+            from estimate import combine
+            meta["vote_estimate"] = combine(ranking, meta["stance"]["candidates"], polls,
+                                            prior_strength=args.estimate_prior_strength)
         with open(args.html, "w", encoding="utf-8") as f:
             f.write(build_dashboard(rows, ranking, calib, meta))
         print(f"\ndashboard written to {args.html}")
@@ -234,8 +261,13 @@ def main(argv=None):
                                                                 "spearman", "kendall_tau", "baselines_mae", "table")},
             "truncated_channels": [c["channel"] for c in short],
         }
+        if poll_reference:
+            summary["poll_reference"] = poll_reference
+        if calib_status:
+            summary["poll_calibration"] = calib_status
         if args.stance and args.html:
             summary["comment_support_rank"] = meta["stance_rank"]
+            summary["vote_estimate"] = meta["vote_estimate"]
         with open(args.summary, "w", encoding="utf-8") as f:
             json.dump(summary, f, ensure_ascii=False, indent=2)
 

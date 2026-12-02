@@ -173,6 +173,24 @@ python test_stance.py
 
 Commenters aren't a representative sample of voters. Brigading, bots and sarcasm are common, and channels moderate differently. Use stance as one more input next to attention and polls, not as a vote estimate.
 
+## Exploratory YouTube score (attention × support)
+
+With `--stance`, the dashboard adds an exploratory **attention × support** score. With `--polls`, it also adds a table of reference polls. `pipeline.py --stance` does both.
+
+    score ∝ attention^α × (support among commenters ÷ average commenter support)^β
+
+- **Shrunk support.** Each candidate's support is pulled toward the average with 20 pseudo-commenters (`--estimate-prior-strength`), so one supportive comment barely moves the score. Candidates without stance data get no adjustment and show as pale bars.
+- **The whole poll field.** Every polled candidate is scored, including those no video mentions. Those get a score of 0, are listed under `missing_youtube`, and count in every error, so an unmatched frontrunner can't drop out of the comparison. When any polled candidate is missing, no verdict is given (`incomplete_field`).
+- **Calibration.** α and β are fitted on the poll average, over the whole poll field, when at least 4 polled candidates have YouTube data. Otherwise α = β = 1 and the score is labelled uncalibrated.
+- **A diagnostic, not a forecast test.** The dashboard reports a leave-one-out error: each candidate predicted from parameters fitted on the others. It gives the same for attention only (β = 0) and for equal shares. The held-out candidate comes from the same jointly normalised poll average, so the other candidates already imply its share. That makes it a *within-poll diagnostic*, and it tests no future poll. Forecast value needs a later comparable poll, or the time-correct historical replay in #12.
+- **No data, no score.** With no YouTube attention at all, the card shows an insufficient-data state instead of numbers. With fewer than 3 polled candidates covered by YouTube, the older attention-vs-poll calibration is skipped and marked unavailable (`poll_calibration` in the summary); the published poll rows are still shown.
+- **Interval.** An approximate 90% interval from 2,000 draws: attention from the ranker's interval, support from its Beta posterior.
+- **Scale.** Scores are compared with polls on the polls' own scale, renormalised within the poll field.
+
+**Reference polls.** The dashboard lists the three most recent polls from established institutes (Ifop, Ipsos, Elabe, Odoxa, Harris Interactive, OpinionWay, BVA, Kantar/Verian, Viavoice), one per institute. Each comes with its fieldwork date, sample size and notice link, alongside the weighted average and the exploratory score. `polls.py` now stores each poll's figures in `_polls[].shares`.
+
+This is an exploratory score of YouTube signals, not a forecast. Read it next to the polls, not instead of them.
+
 ## Interface prototype
 
 Open `CS221-Election-Signals-Prototype.html` in a browser to see the 2022 comparison workflow. The prototype labels simulated social-media counts and cites its official vote totals.

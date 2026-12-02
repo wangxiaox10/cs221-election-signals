@@ -11,7 +11,21 @@
       "hypothesis": null,
       "rolling": false,
       "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9550-kantar-vague-4-le-6-avril.pdf",
-      "weight": 21.19
+      "weight": 21.19,
+      "shares": {
+        "Marine Le Pen": 23.0,
+        "Eric Zemmour": 11.0,
+        "Nathalie Arthaud": 0.5,
+        "Jean Lassalle": 3.0,
+        "Nicolas Dupont-Aignan": 2.0,
+        "Philippe Poutou": 1.0,
+        "Anne Hidalgo": 2.5,
+        "Jean-Luc Mélenchon": 16.0,
+        "Emmanuel Macron": 25.0,
+        "Fabien Roussel": 3.0,
+        "Yannick Jadot": 5.0,
+        "Valérie Pécresse": 8.0
+      }
     },
     {
       "id": "20220404_0406_atl",
@@ -21,7 +35,21 @@
       "hypothesis": null,
       "rolling": false,
       "link": "https://cdn.atlasintel.org/cd03767f-0b01-4810-b2b8-7ad965f7942d.pdf",
-      "weight": 32.96
+      "weight": 32.96,
+      "shares": {
+        "Jean Lassalle": 1.3,
+        "Emmanuel Macron": 27.8,
+        "Yannick Jadot": 5.0,
+        "Valérie Pécresse": 5.3,
+        "Jean-Luc Mélenchon": 18.6,
+        "Marine Le Pen": 21.3,
+        "Philippe Poutou": 0.4,
+        "Anne Hidalgo": 2.4,
+        "Nicolas Dupont-Aignan": 2.9,
+        "Nathalie Arthaud": 0.6,
+        "Eric Zemmour": 12.0,
+        "Fabien Roussel": 2.3
+      }
     },
     {
       "id": "20220405_0406_odx",
@@ -31,7 +59,21 @@
       "hypothesis": null,
       "rolling": false,
       "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9558-odoxa-l-obs-le-mascaret-7-avril.pdf",
-      "weight": 30.25
+      "weight": 30.25,
+      "shares": {
+        "Jean-Luc Mélenchon": 16.0,
+        "Fabien Roussel": 3.0,
+        "Anne Hidalgo": 2.0,
+        "Nicolas Dupont-Aignan": 2.0,
+        "Valérie Pécresse": 7.0,
+        "Eric Zemmour": 8.0,
+        "Emmanuel Macron": 28.0,
+        "Yannick Jadot": 5.0,
+        "Nathalie Arthaud": 1.0,
+        "Jean Lassalle": 3.0,
+        "Philippe Poutou": 1.0,
+        "Marine Le Pen": 24.0
+      }
     },
     {
       "id": "20220406_0407_bva",
@@ -41,7 +83,21 @@
       "hypothesis": null,
       "rolling": false,
       "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9559-bva-orange-rtl-presidentielle-2022-vague-13-le-8-avril.pdf",
-      "weight": 27.66
+      "weight": 27.66,
+      "shares": {
+        "Eric Zemmour": 9.5,
+        "Anne Hidalgo": 2.5,
+        "Nicolas Dupont-Aignan": 2.0,
+        "Valérie Pécresse": 8.5,
+        "Jean-Luc Mélenchon": 17.5,
+        "Yannick Jadot": 4.5,
+        "Philippe Poutou": 1.0,
+        "Fabien Roussel": 2.5,
+        "Nathalie Arthaud": 0.5,
+        "Marine Le Pen": 23.0,
+        "Jean Lassalle": 2.5,
+        "Emmanuel Macron": 26.0
+      }
     },
     {
       "id": "20220406_0408_clu",
@@ -51,7 +107,21 @@
       "hypothesis": null,
       "rolling": false,
       "link": "https://cluster17.com/wp-content/uploads/2022/04/20220408_Cluster17_Rolling_hebdomadaire_Notice_technique_Publique.pdf",
-      "weight": 55.67
+      "weight": 55.67,
+      "shares": {
+        "Fabien Roussel": 2.5,
+        "Anne Hidalgo": 2.0,
+        "Jean-Luc Mélenchon": 18.0,
+        "Yannick Jadot": 4.0,
+        "Eric Zemmour": 9.5,
+        "Valérie Pécresse": 9.5,
+        "Nicolas Dupont-Aignan": 3.0,
+        "Emmanuel Macron": 26.0,
+        "Jean Lassalle": 3.0,
+        "Nathalie Arthaud": 0.5,
+        "Philippe Poutou": 1.0,
+        "Marine Le Pen": 21.0
+      }
     },
     {
       "id": "20220407_0408_elb",
@@ -61,7 +131,21 @@
       "hypothesis": null,
       "rolling": false,
       "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9564-elabe-bfmtv-le-08-04.pdf",
-      "weight": 34.63
+      "weight": 34.63,
+      "shares": {
+        "Eric Zemmour": 8.5,
+        "Nathalie Arthaud": 0.5,
+        "Philippe Poutou": 1.0,
+        "Jean-Luc Mélenchon": 17.5,
+        "Jean Lassalle": 2.5,
+        "Fabien Roussel": 2.5,
+        "Yannick Jadot": 4.0,
+        "Emmanuel Macron": 26.0,
+        "Nicolas Dupont-Aignan": 2.5,
+        "Anne Hidalgo": 2.0,
+        "Marine Le Pen": 25.0,
+        "Valérie Pécresse": 8.0
+      }
     },
     {
       "id": "20220407_0408_hi",
@@ -71,7 +155,21 @@
       "hypothesis": null,
       "rolling": false,
       "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9561-harris-interactive-challenges-v41.pdf",
-      "weight": 41.0
+      "weight": 41.0,
+      "shares": {
+        "Yannick Jadot": 4.5,
+        "Nathalie Arthaud": 0.5,
+        "Eric Zemmour": 8.5,
+        "Jean-Luc Mélenchon": 18.0,
+        "Jean Lassalle": 2.0,
+        "Fabien Roussel": 2.5,
+        "Nicolas Dupont-Aignan": 2.0,
+        "Marine Le Pen": 24.0,
+        "Philippe Poutou": 1.0,
+        "Anne Hidalgo": 2.0,
+        "Emmanuel Macron": 27.0,
+        "Valérie Pécresse": 8.0
+      }
     },
     {
       "id": "20220405_0408r_ifp",
@@ -81,7 +179,21 @@
       "hypothesis": null,
       "rolling": true,
       "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9562-rdp-ifop-paris-match-lci-et-sud-radio-dates-du-08-04-2022.pdf",
-      "weight": 48.46
+      "weight": 48.46,
+      "shares": {
+        "Anne Hidalgo": 2.0,
+        "Jean-Luc Mélenchon": 17.0,
+        "Marine Le Pen": 24.0,
+        "Eric Zemmour": 9.0,
+        "Nicolas Dupont-Aignan": 1.5,
+        "Valérie Pécresse": 9.0,
+        "Yannick Jadot": 5.0,
+        "Nathalie Arthaud": 0.5,
+        "Jean Lassalle": 2.5,
+        "Fabien Roussel": 2.5,
+        "Emmanuel Macron": 26.0,
+        "Philippe Poutou": 1.0
+      }
     },
     {
       "id": "20220408_0408_ips",
@@ -91,7 +203,21 @@
       "hypothesis": null,
       "rolling": false,
       "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9568-ipsos-le-monde-intention-de-vote-presidentielle-1er-tour-le-8-avril-11h-du-soir.pdf",
-      "weight": 85.56
+      "weight": 85.56,
+      "shares": {
+        "Marine Le Pen": 22.5,
+        "Valérie Pécresse": 8.5,
+        "Eric Zemmour": 9.0,
+        "Jean-Luc Mélenchon": 17.5,
+        "Fabien Roussel": 3.0,
+        "Anne Hidalgo": 2.0,
+        "Jean Lassalle": 2.0,
+        "Nathalie Arthaud": 0.5,
+        "Yannick Jadot": 5.0,
+        "Philippe Poutou": 1.0,
+        "Emmanuel Macron": 26.5,
+        "Nicolas Dupont-Aignan": 2.5
+      }
     },
     {
       "id": "20220405_0408r_ow",
@@ -101,7 +227,21 @@
       "hypothesis": null,
       "rolling": true,
       "link": "",
-      "weight": 42.86
+      "weight": 42.86,
+      "shares": {
+        "Anne Hidalgo": 2.0,
+        "Jean-Luc Mélenchon": 17.0,
+        "Jean Lassalle": 3.0,
+        "Marine Le Pen": 22.0,
+        "Eric Zemmour": 9.0,
+        "Philippe Poutou": 1.0,
+        "Fabien Roussel": 3.0,
+        "Valérie Pécresse": 9.0,
+        "Nicolas Dupont-Aignan": 2.0,
+        "Nathalie Arthaud": 1.0,
+        "Emmanuel Macron": 26.0,
+        "Yannick Jadot": 5.0
+      }
     }
   ],
   "_spread": {
