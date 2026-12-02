@@ -147,6 +147,8 @@ def main(argv=None) -> int:
                     help="don't call the API; re-rank the most recent collection (or the repo's videos.json)")
     ap.add_argument("--videos", type=Path, help="use this videos.json instead of collecting")
     ap.add_argument("--polls", type=Path, help="use this polls.json instead of building one from polls_2027.csv")
+    ap.add_argument("--polls-csv", type=Path, default=ROOT / "polls_2027.csv",
+                    help="poll rows to build polls.json from (default polls_2027.csv); skipped while it has no rows")
     ap.add_argument("--poll-weeks", type=int, default=4, help="poll lookback in weeks for polls_2027.csv (default 4)")
     ap.add_argument("--stance", action="store_true", help="also fetch comments and add the comment support ranking")
     ap.add_argument("--stance-backend", choices=("lexicon", "nli"), default="lexicon",
@@ -163,6 +165,7 @@ def main(argv=None) -> int:
     # Paths given on the command line are relative to where the pipeline is run from, but the steps
     # run with the repository as their working directory: make them absolute before building arguments.
     args.runs_dir = args.runs_dir.expanduser().resolve()
+    args.polls_csv = args.polls_csv.expanduser().resolve()
     if args.videos:
         args.videos = args.videos.expanduser().resolve()
     if args.polls:
@@ -222,14 +225,14 @@ def main(argv=None) -> int:
             polls = run_dir / "polls.json"
             shutil.copy2(args.polls, polls)
             r.skip("polls", f"using {args.polls}")
-        elif csv_has_rows(ROOT / "polls_2027.csv"):
+        elif csv_has_rows(args.polls_csv):
             polls = run_dir / "polls.json"
-            if not r.step("polls", ["polls.py", "--csv", "polls_2027.csv", "--round", "1",
+            if not r.step("polls", ["polls.py", "--csv", str(args.polls_csv), "--round", "1",
                                     "--window-weeks", str(args.poll_weeks), "--out", str(polls)]):
                 r.log("   continuing without the poll comparison")
                 polls = None
         else:
-            r.skip("polls", "polls_2027.csv has no rows yet")
+            r.skip("polls", f"{args.polls_csv.name} has no rows yet")
 
     # 3. stance
     stance = None

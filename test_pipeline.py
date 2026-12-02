@@ -65,9 +65,17 @@ def _only_run(runs):
     return d
 
 
+def _empty_polls_csv() -> Path:
+    """The poll template with no rows, so tests don't depend on the polls committed in polls_2027.csv."""
+    path = Path(tempfile.mkdtemp()) / "polls_empty.csv"
+    header = (pipeline.ROOT / "polls_2027.csv").read_text(encoding="utf-8-sig").splitlines()[0]
+    path.write_text(header + "\n", encoding="utf-8")
+    return path
+
+
 def test_no_collect_builds_dashboard_and_summary():
     runs = _seeded_runs()
-    code, out = _run(["--no-collect", "--runs-dir", str(runs), "--keep-days", "0"])
+    code, out = _run(["--no-collect", "--runs-dir", str(runs), "--keep-days", "0", "--polls-csv", str(_empty_polls_csv())])
     assert code == 0, out
     run = _only_run(runs)
     for f in ("videos.json", "dashboard.html", "summary.json", "run.log"):
