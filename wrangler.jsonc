@@ -2,7 +2,6 @@
 // runs: every request is answered from ./site/public, which publish.py fills with the approved
 // files (dashboard, 404 page, release.json, _headers) after validating a pipeline run.
 //
-//   npx wrangler deploy --env preview      # https://election-dashboard-preview.<subdomain>.workers.dev
 //   npx wrangler deploy --env production   # https://election.xiaowang.dev
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
@@ -15,10 +14,6 @@
   },
   "workers_dev": false,
   "env": {
-    "preview": {
-      "name": "election-dashboard-preview",
-      "workers_dev": true
-    },
     "production": {
       "name": "election-dashboard",
       "workers_dev": false,

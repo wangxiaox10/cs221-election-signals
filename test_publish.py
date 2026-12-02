@@ -160,9 +160,12 @@ def test_deploy_config_and_workflow():
     cfg = json.loads(re.sub(r"^\s*//.*$", "", raw, flags=re.M))
     assert cfg["assets"]["directory"] == "./site/public" and "main" not in cfg     # static assets only
     assert cfg["env"]["production"]["routes"] == [{"pattern": "election.xiaowang.dev", "custom_domain": True}]
-    assert cfg["env"]["preview"]["workers_dev"] is True and cfg["env"]["production"]["workers_dev"] is False
+    assert set(cfg["env"]) == {"production"}
+    assert cfg["env"]["production"]["workers_dev"] is False
     wf = (root / ".github" / "workflows" / "dashboard.yml").read_text(encoding="utf-8")
     assert "workflow_dispatch" in wf and "schedule" in wf
+    assert "name: production" in wf and "command: deploy --env production" in wf
+    assert "inputs.target" not in wf
     assert "if: steps.publish.outputs.status == 'ready'" in wf                       # gate before deploy
     assert "upload-artifact" in wf and "path: site/public" in wf and "path: runs" not in wf
     assert "permissions:\n  contents: read" in wf
@@ -185,18 +188,18 @@ def test_job_summary_reports_each_outcome():
     for (status, deploy), (code, title) in cases.items():
         out = Path(tempfile.mkdtemp()) / "summary.md"
         env = {"PATH": os.environ.get("PATH", ""), "GITHUB_STEP_SUMMARY": str(out), "STATUS": status,
-               "DEPLOY": deploy, "TARGET": "production", "CUTOFF": "2026-12-01T15:20:28Z", "REASON": ""}
+               "DEPLOY": deploy, "CUTOFF": "2026-12-01T15:20:28Z", "REASON": ""}
         r = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True, text=True)
         assert r.returncode == code, (status, deploy, r.returncode, r.stderr)
         text = out.read_text(encoding="utf-8")
         assert text.startswith(f"### {title}"), text
         assert "data cutoff: 2026-12-01T15:20:28Z" in text
-    # the success line names the live URL, and a preview deploy uses the URL wrangler reports
+    # Prefer the deployment URL when Wrangler reports one.
     out = Path(tempfile.mkdtemp()) / "s.md"
-    env.update(GITHUB_STEP_SUMMARY=str(out), STATUS="ready", DEPLOY="success", TARGET="preview",
-               DEPLOY_URL="https://election-dashboard-preview.example.workers.dev")
+    env.update(GITHUB_STEP_SUMMARY=str(out), STATUS="ready", DEPLOY="success",
+               DEPLOY_URL="https://election.xiaowang.dev/")
     assert subprocess.run(["bash", "-e", str(script)], env=env).returncode == 0
-    assert "Live at https://election-dashboard-preview.example.workers.dev." in out.read_text(encoding="utf-8")
+    assert "Live at https://election.xiaowang.dev/." in out.read_text(encoding="utf-8")
     wf = (root / ".github" / "workflows" / "dashboard.yml").read_text(encoding="utf-8")
     assert "id: deploy" in wf and "steps.deploy.outcome" in wf and "bash scripts/deploy_summary.sh" in wf
 

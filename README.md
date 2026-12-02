@@ -86,17 +86,11 @@ Collected videos, comments, stance labels and `run.log` never leave the runner, 
    python pipeline.py --stance
    python publish.py            # → site/public, prints "ready: …; data cutoff …"
    ```
-3. **First preview deploy.** `npx wrangler login` opens your browser to authorise Wrangler; you sign in yourself. Then:
-   ```powershell
-   npx wrangler deploy --env preview
-   ```
-   Wrangler prints the preview address, `https://election-dashboard-preview.<your-subdomain>.workers.dev`. Check both tabs and the Période selector there.
-4. **Custom domain and HTTPS.** `npx wrangler deploy --env production` attaches `election.xiaowang.dev` as a Worker custom domain. Cloudflare creates the DNS record and the certificate itself, and HTTPS works within minutes. If a DNS record named `election` already exists, delete it first.
-5. **Deployment tokens (least privilege).** In My Profile → API Tokens, create two custom tokens:
-   - **preview:** Account › Workers Scripts › Edit;
-   - **production:** Account › Workers Scripts › Edit, plus Zone › Workers Routes › Edit on `xiaowang.dev`. If the custom-domain step fails with an authorisation error, also add Zone › DNS › Edit on that zone.
-6. **GitHub Actions.** In Settings → Environments, create `preview` and `production`. In each, add the secrets `YOUTUBE_API_KEY`, `CLOUDFLARE_API_TOKEN` (that environment's token) and `CLOUDFLARE_ACCOUNT_ID` (Workers & Pages → Account details). For `production`, restrict deployments to `main`, and optionally require your approval.
-7. **Runs.** Actions → Dashboard → Run workflow → `preview` or `production`. The schedule runs `production` every Monday at 05:23 UTC. The run summary shows the status and the data cutoff. If a scheduled run fails, nothing is deployed and GitHub e-mails you.
+3. **Check the build locally.** Run `npx wrangler dev --env production` and check both tabs and the Période selector at the local address Wrangler prints.
+4. **Create a deployment token.** In Cloudflare → My Profile → API Tokens, create a custom token with Account › Workers Scripts › Edit and Zone › Workers Routes › Edit on `xiaowang.dev`. If the custom-domain step fails with an authorisation error, also add Zone › DNS › Edit on that zone.
+5. **Configure GitHub Actions.** In Settings → Environments, create `production` and add `YOUTUBE_API_KEY`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (Workers & Pages → Account details). Restrict deployments to `main`. Leave required reviewers off for unattended weekly updates.
+6. **Run the first deployment.** After merging to `main`, open Actions → Dashboard → Run workflow and use `main`. The Worker attaches `election.xiaowang.dev` as its custom domain. Verify the dashboard loads over HTTPS and check the cutoff in the run summary.
+7. **Scheduled runs.** The same workflow runs every Monday at 05:23 UTC. A failed run leaves the previous dashboard online.
 8. **Historical tab in CI.** The runner has no saved backtest unless `backtests/pres2022.json` is committed. Build it once (see "Dashboard tabs and lookback windows") and commit it; it holds aggregates only. Without it, the tab shows official results and the uniform baseline.
 
 **Rollback** to the last good dashboard. Either list versions with `npx wrangler deployments list --env production` and run `npx wrangler rollback <version-id> --env production`, or download the `site-production-<run>` artifact (kept 90 days) into `site/public` and run `npx wrangler deploy --env production`.

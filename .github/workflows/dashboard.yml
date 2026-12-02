@@ -1,13 +1,13 @@
 # Build the election dashboard and publish it on Cloudflare (#13).
 #
-# Weekly on Monday morning (production) and on demand (preview or production). A run that fails,
+# Weekly on Monday morning and on demand. A run that fails,
 # falls in an election blackout window or comes after the project end deploys nothing, so the last
 # good dashboard stays online. GitHub e-mails the maintainer when a scheduled run fails.
 #
-# Secrets live in two GitHub environments, "preview" and "production" (Settings → Environments):
+# Secrets live in the "production" GitHub environment (Settings → Environments):
 #   YOUTUBE_API_KEY        YouTube Data API key (collection only)
 #   CLOUDFLARE_API_TOKEN   least-privilege token: Account › Workers Scripts › Edit, plus
-#                          Zone › Workers Routes › Edit on xiaowang.dev (production only)
+#                          Zone › Workers Routes › Edit on xiaowang.dev
 #   CLOUDFLARE_ACCOUNT_ID  the account that owns the Worker
 name: Dashboard
 
@@ -15,18 +15,12 @@ on:
   schedule:
     - cron: "23 5 * * 1"          # Mondays 05:23 UTC (06:23 / 07:23 Paris)
   workflow_dispatch:
-    inputs:
-      target:
-        description: "Where to deploy"
-        type: choice
-        options: [preview, production]
-        default: preview
 
 permissions:
   contents: read
 
 concurrency:
-  group: dashboard-${{ inputs.target || 'production' }}
+  group: dashboard-production
   cancel-in-progress: false
 
 jobs:
@@ -34,8 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
-      name: ${{ inputs.target || 'production' }}
-      url: ${{ (inputs.target || 'production') == 'production' && 'https://election.xiaowang.dev' || '' }}
+      name: production
+      url: https://election.xiaowang.dev
     steps:
       - uses: actions/checkout@v4
 
@@ -66,7 +60,7 @@ jobs:
         if: steps.publish.outputs.status == 'ready'
         uses: actions/upload-artifact@v4
         with:
-          name: site-${{ inputs.target || 'production' }}-${{ github.run_number }}
+          name: site-production-${{ github.run_number }}
           path: site/public
           retention-days: 90
 
@@ -77,7 +71,7 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy --env ${{ inputs.target || 'production' }}
+          command: deploy --env production
 
       - name: Summary
         if: always()
@@ -87,6 +81,5 @@ jobs:
           DEPLOY_URL: ${{ steps.deploy.outputs.deployment-url }}
           CUTOFF: ${{ steps.publish.outputs.data_cutoff }}
           REASON: ${{ steps.publish.outputs.reason }}
-          TARGET: ${{ inputs.target || 'production' }}
         # reports what happened; exits 1 only when a deploy was attempted and failed
         run: bash scripts/deploy_summary.sh

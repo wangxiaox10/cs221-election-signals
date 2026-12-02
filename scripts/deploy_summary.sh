@@ -3,21 +3,20 @@
 #   STATUS      publish.py status: ready | paused | archived | invalid | not reached
 #   DEPLOY      outcome of the deploy step: success | failure | cancelled | skipped
 #   DEPLOY_URL  URL reported by wrangler-action (may be empty)
-#   CUTOFF, REASON, TARGET
+#   CUTOFF, REASON
 # Writes to $GITHUB_STEP_SUMMARY (stdout when unset). Exits 1 only when a deploy was attempted
 # and didn't succeed, so a successful deployment is reported, and shown, as successful.
 set -euo pipefail
 out="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
-STATUS="${STATUS:-not reached}" DEPLOY="${DEPLOY:-skipped}" TARGET="${TARGET:-production}"
-url="${DEPLOY_URL:-}"
-if [ -z "$url" ] && [ "$TARGET" = "production" ]; then url="https://election.xiaowang.dev"; fi
+STATUS="${STATUS:-not reached}" DEPLOY="${DEPLOY:-skipped}"
+url="${DEPLOY_URL:-https://election.xiaowang.dev}"
 
 code=0
 if [ "$STATUS" = "ready" ] && [ "$DEPLOY" = "success" ]; then
-  title="✅ Deployed to ${TARGET}"
-  note="Live at ${url:-the ${TARGET} Worker}."
+  title="✅ Deployed to production"
+  note="Live at ${url}."
 elif [ "$STATUS" = "ready" ]; then
-  title="❌ Deployment to ${TARGET} ${DEPLOY}"
+  title="❌ Deployment to production ${DEPLOY}"
   note="The site validated but the deploy step ended with '${DEPLOY}': the last good dashboard is still online."
   [ "$DEPLOY" = "skipped" ] || code=1
 elif [ "$STATUS" = "paused" ] || [ "$STATUS" = "archived" ]; then
