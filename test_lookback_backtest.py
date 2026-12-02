@@ -129,6 +129,57 @@ def test_report_cli_and_poll_reference():
     assert set(rep["windows"]["30"]["methods"]) == {"uniform", "attention", "attention_stance"}
 
 
+def test_report_never_counts_post_cutoff_comments():
+    # regression (PR #25 review): a plain or mismatched comment file must never feed post-cutoff text
+    def vid(i, name):
+        return {"id": f"p{i}", "snippet": {"title": f"{name} en meeting", "channelTitle": "ch", "tags": [],
+                                           "description": "", "publishedAt": _iso(bt.CUTOFF - timedelta(days=2))},
+                "statistics": {bt.REACH_FIELD: 10, "preCutoffComplete": True}}
+    doc = {"videos": [vid(1, "Emmanuel Macron"), vid(2, "Marine Le Pen")], "start": _iso(bt.START)}
+    late = {"videoId": "p1", "commentId": "late", "author": "x", "text": "Bravo Macron, excellent",
+            "publishedAt": "2022-04-10T12:00:00Z"}
+    # the only comment is published after the cutoff: no stance, the combined method is unavailable
+    rep = br.build_report(doc, [late])
+    assert rep["inputs"]["comments"] == 1 and rep["inputs"]["comments_used"] == 0
+    assert rep["inputs"]["comments_excluded"]["published_at_or_after_cutoff"] == 1
+    for r in rep["windows"].values():
+        assert "attention" in r["methods"] and "attention_stance" not in r["methods"]
+        assert "après le seuil" in r["unavailable"]["attention_stance"]
+    # exactly at the cutoff is already too late; edited after it carries post-cutoff text; undated is unknown
+    at_cutoff = dict(late, commentId="at", publishedAt=_iso(bt.CUTOFF))
+    edited = dict(late, commentId="ed", publishedAt="2022-04-07T10:00:00Z", updatedAt="2022-04-09T10:00:00Z")
+    undated = dict(late, commentId="nd", publishedAt=None)
+    naive = dict(late, commentId="nv", publishedAt="2022-04-07T10:00:00")
+    ok = dict(late, commentId="ok", publishedAt="2022-04-07T10:00:00Z", updatedAt="2022-04-07T11:00:00Z")
+    kept, ex = br.pre_cutoff_comments([late, at_cutoff, edited, undated, naive, ok])
+    assert [c["commentId"] for c in kept] == ["ok"]
+    assert ex == {"published_at_or_after_cutoff": 2, "edited_at_or_after_cutoff": 1, "no_timestamp": 2}
+    # mixing one late supporter into valid comments changes nothing
+    pre = _comments(doc["videos"], bt.CUTOFF)
+    base = br.build_report(doc, pre)["windows"]["7"]["methods"]["attention_stance"]
+    mixed = br.build_report(doc, pre + [dict(late, commentId=f"l{i}", author=f"l{i}") for i in range(50)])
+    assert mixed["windows"]["7"]["methods"]["attention_stance"]["shares"] == base["shares"]
+    # the CLI: a fetch file with another cutoff or roster is rejected, nothing is written
+    d = tempfile.mkdtemp()
+    vpath, out = os.path.join(d, "v.json"), os.path.join(d, "out.json")
+    json.dump(doc, open(vpath, "w", encoding="utf-8"))
+    for meta, needle in (({"before": "2022-04-11T00:00:00Z"}, "--before"), ({"before": _iso(bt.CUTOFF), "candidates": "2027"}, "--candidates"),
+                         ({"before": "2022-04-08T22:00:00"}, "timezone")):
+        cpath = os.path.join(d, "c.json")
+        json.dump({**meta, "comments": [late]}, open(cpath, "w", encoding="utf-8"))
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            code = br.main(["--videos", vpath, "--comments", cpath, "--out", out])
+        assert code == 2 and needle in err.getvalue() and not os.path.exists(out), (meta, err.getvalue())
+    # a plain list is accepted but still filtered, and the report says where the comments came from
+    cpath = os.path.join(d, "plain.json")
+    json.dump([late], open(cpath, "w", encoding="utf-8"))
+    assert _quiet(br.main, ["--videos", vpath, "--comments", cpath, "--out", out]) == 0
+    rep = json.load(open(out, encoding="utf-8"))
+    assert rep["inputs"]["comments_used"] == 0 and "liste simple" in rep["inputs"]["comment_file"]["source"]
+    assert "attention_stance" in rep["windows"]["7"]["unavailable"]
+
+
 # --------------------------------------------------------------------------- live lookback windows
 
 def _live_run(days=30, extra=(), videos=None, stance_files=False):
@@ -271,6 +322,7 @@ if __name__ == "__main__":
     test_report_window_boundaries_and_partial_coverage()
     test_report_missing_inputs_keep_official_and_uniform()
     test_report_cli_and_poll_reference()
+    test_report_never_counts_post_cutoff_comments()
     test_live_windows_are_precomputed_and_bounded()
     test_windows_longer_than_the_collection_are_not_filled_in()
     test_comment_stance_follows_the_window()
