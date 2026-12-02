@@ -1,4 +1,5 @@
-"""Tests for pipeline.py. They run offline on the repository's videos.json (no API calls)."""
+"""Tests for pipeline.py. They run offline on a synthetic videos.json (no API calls, no collected data:
+#18 keeps real YouTube data out of the repository, so a clean checkout must pass on its own)."""
 import io
 import json
 import os
@@ -28,14 +29,45 @@ def _runs():
     return Path(tempfile.mkdtemp())
 
 
+def fixture_videos(path: Path | None = None) -> Path:
+    """A small synthetic collection in videos.list shape: recent videos on three channels naming 2027
+    candidates that the 2022 poll reference also contains (Le Pen, Mélenchon, Zemmour, Roussel, Dupont-Aignan)."""
+    path = path or Path(tempfile.mkdtemp()) / "videos.json"
+    now = datetime.now(timezone.utc)
+    names = ["Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour", "Fabien Roussel", "Nicolas Dupont-Aignan"]
+    vids, i = [], 0
+    for ch_i, ch in enumerate(["franceinfo", "Le Monde", "BFMTV"]):
+        for n_i, name in enumerate(names):
+            for k in range(3):
+                i += 1
+                t = now - timedelta(days=1 + (i * 7) % 20, hours=k)
+                vids.append({"kind": "youtube#video", "id": f"fx{i:03d}",
+                             "snippet": {"title": f"{name} : l'interview, partie {k + 1}", "description": "",
+                                         "tags": [], "channelTitle": ch, "channelId": f"UCfixture{ch_i}",
+                                         "publishedAt": t.strftime("%Y-%m-%dT%H:%M:%SZ")},
+                             "statistics": {"viewCount": str(1000 * (len(names) - n_i) * (k + 1)),
+                                            "likeCount": str(20 * (k + 1)), "commentCount": str(5 * (k + 1))}})
+    path.write_text(json.dumps(vids, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _seeded_runs():
+    """A runs folder whose only earlier run holds the fixture, so --no-collect has something to re-rank."""
+    runs = _runs()
+    old = runs / "2000-01-01_0000"
+    old.mkdir()
+    fixture_videos(old / "videos.json")
+    return runs
+
+
 def _only_run(runs):
-    (d,) = [d for d in runs.iterdir() if d.name != "latest"]
+    (d,) = [d for d in runs.iterdir() if d.name not in ("latest", "2000-01-01_0000")]
     return d
 
 
 def test_no_collect_builds_dashboard_and_summary():
-    runs = _runs()
-    code, out = _run(["--no-collect", "--runs-dir", str(runs)])
+    runs = _seeded_runs()
+    code, out = _run(["--no-collect", "--runs-dir", str(runs), "--keep-days", "0"])
     assert code == 0, out
     run = _only_run(runs)
     for f in ("videos.json", "dashboard.html", "summary.json", "run.log"):
@@ -50,7 +82,7 @@ def test_no_collect_builds_dashboard_and_summary():
 
 def test_explicit_videos_and_polls():
     runs = _runs()
-    code, out = _run(["--videos", "videos.json", "--polls", "polls_2022.json", "--runs-dir", str(runs)])
+    code, out = _run(["--videos", str(fixture_videos()), "--polls", "polls_2022.json", "--runs-dir", str(runs)])
     assert code == 0, out
     s = json.loads((_only_run(runs) / "summary.json").read_text(encoding="utf-8"))
     assert s["run"]["polls"] is True and s["poll_comparison"]["mae_points"] >= 0
@@ -68,14 +100,14 @@ def test_configuration_errors_exit_2():
 
 
 def test_failed_step_exits_1_and_keeps_latest():
-    runs = _runs()
-    assert _run(["--no-collect", "--runs-dir", str(runs)])[0] == 0
+    runs = _seeded_runs()
+    assert _run(["--no-collect", "--runs-dir", str(runs), "--keep-days", "0"])[0] == 0
     good = (runs / "latest" / "dashboard.html").read_bytes()
     bad = Path(tempfile.mkdtemp()) / "videos.json"
     bad.write_text("not json", encoding="utf-8")
     code, out = _run(["--videos", str(bad), "--runs-dir", str(runs)])
     assert code == 1 and "FAILED" in out
-    failed = max((d for d in runs.iterdir() if d.name != "latest"), key=lambda d: d.name)
+    failed = max((d for d in runs.iterdir() if d.name not in ("latest", "2000-01-01_0000")), key=lambda d: d.name)
     s = json.loads((failed / "summary.json").read_text(encoding="utf-8"))
     assert s["run"]["status"] == "failed" and s["run"]["steps"][-1] == {**s["run"]["steps"][-1], "step": "rank", "ok": False}
     assert (runs / "latest" / "dashboard.html").read_bytes() == good     # last good dashboard kept
@@ -208,7 +240,7 @@ def test_relative_paths_from_another_directory():
     import subprocess, sys
     caller = Path(tempfile.mkdtemp())
     (caller / "inputs").mkdir()
-    (caller / "inputs" / "videos.json").write_bytes((pipeline.ROOT / "videos.json").read_bytes())
+    fixture_videos(caller / "inputs" / "videos.json")
     (caller / "inputs" / "polls.json").write_bytes((pipeline.ROOT / "polls_2022.json").read_bytes())
     env = {k: v for k, v in os.environ.items() if k != "YOUTUBE_API_KEY"}
     # this test reads the output as UTF-8, so the child must write UTF-8 too; on Windows it would
@@ -233,7 +265,7 @@ def test_console_output_survives_a_non_utf8_console():
     env = {k: v for k, v in os.environ.items() if k != "YOUTUBE_API_KEY"}
     env["PYTHONIOENCODING"] = "cp1252"                                  # what Windows gives a pipe
     proc = subprocess.run([sys.executable, str(pipeline.ROOT / "pipeline.py"), "--runs-dir", "my-runs",
-                           "--videos", str(pipeline.ROOT / "videos.json")],
+                           "--videos", str(fixture_videos())],
                           cwd=caller, env=env, capture_output=True)
     out = proc.stdout.decode("cp1252") + proc.stderr.decode("cp1252")
     assert proc.returncode == 0, out
