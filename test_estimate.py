@@ -222,7 +222,8 @@ def test_cli_with_polls_and_fewer_than_three_shared_candidates():
         assert set(summary["poll_reference"]["average"]) == {"Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour"}
         for name in ("Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour"):
             assert name in html                                       # every published poll row is on the page
-        assert "Calibration attention / sondage indisponible" in html
+        assert "Calibration attention / sondage indisponible" in _markup(html)
+        assert set(_poll_table_rows(html)) == {"Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour"}
         ve = summary["vote_estimate"]
         if shared == 0:
             assert ve["fit"]["status"] == "insufficient_data"
@@ -236,6 +237,61 @@ def test_cli_with_polls_and_fewer_than_three_shared_candidates():
             assert [r["candidate"] for r in summary["ranking"]] == ["Marine Le Pen", "Jean-Luc Mélenchon"]
 
 
+def _markup(html: str) -> str:
+    """The page without its <script> blocks: what renders even if no JSON is read."""
+    import re
+    return re.sub(r"<script>.*?</script>", "", html, flags=re.S)
+
+
+def _poll_table_rows(html: str) -> dict:
+    """{candidate: [cell texts]} of the rendered reference-poll table (outside any script)."""
+    import re
+    m = _markup(html)
+    card = re.search(r'<div class="card" id="poll-reference">(.*?)</table>', m, re.S)
+    assert card, "reference-poll card not rendered"
+    rows = {}
+    for tr in re.findall(r"<tr><td>(.*?)</tr>", card.group(1), re.S):
+        cells = re.findall(r"<td[^>]*>(?:<b>)?(.*?)(?:</b>)?</td>", "<td>" + tr)
+        rows[cells[0]] = cells[1:]
+    return rows
+
+
+def test_flat_polls_file_renders_an_average_only_table():
+    """PR #10 review: a flat {candidate: %} polls file has averages but no per-poll rows; the card was
+    skipped, hiding every poll figure and the calibration note when YouTube shares no candidate."""
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    import run_ranker
+    d = tempfile.mkdtemp()
+    flat = {"Marine Le Pen": 33, "Jean-Luc Mélenchon": 14, "Éric Zemmour": 6}
+    paths = {k: os.path.join(d, f"{k}.json") for k in ("v", "p", "s", "sum")}
+    for k, obj in (("v", []), ("p", flat), ("s", {"_backend": "lexicon", "candidates": {}})):
+        json.dump(obj, open(paths[k], "w", encoding="utf-8"), ensure_ascii=False)
+    html_path = os.path.join(d, "d.html")
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        run_ranker.main(["--load", paths["v"], "--polls", paths["p"], "--stance", paths["s"],
+                         "--html", html_path, "--summary", paths["sum"]])
+    html = open(html_path, encoding="utf-8").read()
+    rows = _poll_table_rows(html)
+    assert rows == {"Marine Le Pen": ["33.0 %"], "Jean-Luc Mélenchon": ["14.0 %"], "Éric Zemmour": ["6.0 %"]}
+    m = _markup(html)
+    assert "Calibration attention / sondage indisponible" in m and "le détail par sondage n'y figure pas" in m
+    assert "getElementById('poll-reference')" in html            # the script moves the card, never drops it
+    assert json.load(open(paths["sum"], encoding="utf-8"))["poll_reference"]["polls"] == []
+    # with detailed rows, the same card gains one column per poll
+    from dashboard import render_poll_reference
+    meta = {"poll_reference": {"source": "s", "average": flat, "polls": [
+        {"institute": "Ifop", "end": "2026-11-27", "sample": 1000, "link": "javascript:alert(1)",
+         "shares": {"Marine Le Pen": 32, "Éric Zemmour": 7}}]}}
+    card = render_poll_reference(meta)
+    rows = _poll_table_rows(f"<html>{card}</html>")
+    assert rows["Marine Le Pen"] == ["32.0 %", "33.0 %"] and rows["Jean-Luc Mélenchon"] == ["—", "14.0 %"]
+    assert "javascript:" not in card                             # only http(s) notice links
+    # no average values, no card
+    assert render_poll_reference({"poll_reference": {"average": {}, "polls": []}}) == ""
+    assert render_poll_reference({}) == ""
+
+
 if __name__ == "__main__":
     test_shrinkage_and_missing_stance(); test_beta_zero_is_attention_only()
     test_calibration_recovers_parameters_and_judges_support(); test_poll_comparison_uses_the_polls_scale()
@@ -243,4 +299,5 @@ if __name__ == "__main__":
     test_dashboard_and_summary_include_estimate_and_reference_polls()
     test_unmatched_frontrunner_stays_in_the_evaluation(); test_empty_inputs_are_insufficient_data_not_a_crash()
     test_dashboard_renders_the_insufficient_state(); test_cli_with_polls_and_fewer_than_three_shared_candidates()
+    test_flat_polls_file_renders_an_average_only_table()
     print("all estimate tests passed")

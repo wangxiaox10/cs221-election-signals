@@ -68,11 +68,67 @@ def prepare(rows, ranking, calib=None, meta=None) -> dict:
     }
 
 
+def _pct(x) -> str:
+    return "—" if x is None else f"{float(x):.1f} %"
+
+
+def render_poll_reference(meta: dict | None) -> str:
+    """The reference-poll card as static HTML, rendered whenever the poll average has values.
+
+    Rendered here rather than in the page script so it can't be silently skipped: a flat polls file
+    ({candidate: %}) or an older one without per-poll shares has an average but no detailed rows, and
+    then gets an average-only table. The script only moves the card into place."""
+    meta = meta or {}
+    pr = meta.get("poll_reference") or {}
+    average = {k: v for k, v in (pr.get("average") or {}).items() if v is not None}
+    if not average:
+        return ""
+    e = _html.escape
+    polls = [p for p in pr.get("polls") or [] if p.get("shares")]
+    ve = meta.get("vote_estimate") or {}
+    est = {r["candidate"]: r["estimate_on_poll_field"] for r in ve.get("table", [])
+           if r.get("estimate_on_poll_field") is not None}
+    pc = meta.get("poll_calibration") or {}
+    note = ""
+    if pc.get("available") is False:
+        missing = pc.get("missing_youtube") or []
+        note = (f" <b>Calibration attention / sondage indisponible</b> : {pc.get('shared', 0)} candidat(s) sondé(s) "
+                f"avec des données YouTube, il en faut {pc.get('needed', 3)}"
+                + (f" (sans couverture YouTube : {e(', '.join(missing))})" if missing else "") + ".")
+    source = e(pr.get("source") or "—") + (f", terrain jusqu'au {e(pr['as_of'])}" if pr.get("as_of") else "")
+    if polls:
+        lead = (f"Les {len(polls)} sondages les plus récents d'instituts établis (un par institut), la moyenne "
+                f"pondérée de tous les sondages retenus{' et le score YouTube exploratoire' if est else ''}.")
+    else:
+        lead = ("Moyenne des sondages du fichier fourni ; le détail par sondage n'y figure pas"
+                f"{', avec le score YouTube exploratoire' if est else ''}.")
+
+    def link(u):
+        return u if isinstance(u, str) and u.startswith(("http://", "https://")) else None
+    head = "".join(
+        f'<th class="num">{e(p.get("institute", "?"))}<br><span class="sub">{e(str(p.get("end", "")))} · '
+        f'n={e(str(p.get("sample", "?")))}'
+        + (f' · <a href="{e(link(p.get("link")))}" target="_blank" rel="noopener">notice</a>' if link(p.get("link")) else "")
+        + "</span></th>" for p in polls)
+    body = []
+    for n in sorted(average, key=lambda k: -average[k]):
+        cells = "".join(f'<td class="num">{_pct(p["shares"].get(n))}</td>' for p in polls)
+        body.append(f'<tr><td>{e(n)}</td>{cells}<td class="num"><b>{_pct(average[n])}</b></td>'
+                    + (f'<td class="num">{_pct(est.get(n))}</td>' if est else "") + "</tr>")
+    avg_head = "Moyenne<br><span class=\"sub\">pondérée</span>" if polls else "Moyenne<br><span class=\"sub\">des sondages</span>"
+    est_head = '<th class="num">Score<br><span class="sub">YouTube exploratoire</span></th>' if est else ""
+    return (f'<div class="card" id="poll-reference"><h2>Sondages publiés de référence</h2>'
+            f'<p class="sub">{lead} Source : {source}.{note}</p><div class="scroll">'
+            f'<table class="poll-reference-table"><thead><tr><th>Candidat</th>{head}<th class="num">{avg_head}</th>'
+            f'{est_head}</tr></thead><tbody>{"".join(body)}</tbody></table></div></div>')
+
+
 def build_dashboard(rows, ranking, calib=None, meta=None) -> str:
     data = prepare(rows, ranking, calib, meta)
     title = _html.escape((meta or {}).get("title", "Présidentielle 2027 — signaux YouTube"))
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    return TEMPLATE.replace("__TITLE__", title).replace("__DATA__", payload)
+    return (TEMPLATE.replace("__TITLE__", title).replace("__POLL_REFERENCE__", render_poll_reference(meta))
+            .replace("__DATA__", payload))
 
 
 TEMPLATE = r"""<!DOCTYPE html>
@@ -121,7 +177,7 @@ a{color:var(--s0)}
 details{margin-top:8px;font-size:12px;color:var(--text-secondary)}
 @media (max-width:520px){.viz-root{padding:12px}.grid2{grid-template-columns:1fr}}
 </style></head>
-<body><div class="viz-root"><div class="wrap" id="app"></div><div class="tip" id="tip"></div></div>
+<body><div class="viz-root"><div class="wrap" id="app"></div><div class="wrap" id="static-cards">__POLL_REFERENCE__</div><div class="tip" id="tip"></div></div>
 <script>
 const D = __DATA__;
 const $ = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
@@ -166,20 +222,9 @@ const card = (id, h, sub, parent=app) => { const c = $(`<div class="card" id="${
 const g1 = $(`<div class="grid2"></div>`); app.appendChild(g1);
 const cShare = card('share', "Part d'attention YouTube", 'Part pondérée de chaque candidat, intervalle à 90 % (bootstrap sur les vidéos).', g1);
 const cPoll = C ? card('poll', 'Modèle calibré vs sondage', `Part prédite (puissance α = ${fmt(C.alpha,2)}) et part dans le sondage, renormalisées sur les candidats communs.`, g1) : null;
-const VE = M.vote_estimate || null, PR = M.poll_reference || null;
+const VE = M.vote_estimate || null;
 const cEst = VE ? card('estimate', 'Score YouTube exploratoire : attention × soutien', `Score ∝ attention<sup>α</sup> × (soutien des commentateurs ÷ soutien moyen)<sup>β</sup>, le soutien étant ramené vers la moyenne quand l'échantillon est petit. ${VE.fit.calibrated ? `α = ${fmt(VE.fit.alpha,2)} et β = ${fmt(VE.fit.beta,2)} sont ajustés sur la moyenne des sondages, sur tous les candidats sondés. L'erreur « sans le candidat » ci-dessous est un diagnostic intra-sondage : le candidat retiré vient de la même moyenne, dont les autres impliquent déjà la part. Ce n'est pas une validation de prévision ; celle-ci demande un sondage ultérieur comparable ou la reconstitution historique (#12).` : 'Non calibré (α = β = 1) : sans sondages, ces niveaux ne sont pas comparables à des intentions de vote.'} Score exploratoire des signaux YouTube, pas une prévision.`) : null;
-if (PR && PR.polls && PR.polls.length) {
-  const PC = M.poll_calibration;
-  const calNote = PC && PC.available === false ? ` <b>Calibration attention / sondage indisponible</b> : ${PC.shared} candidat(s) sondé(s) avec des données YouTube, il en faut ${PC.needed}${PC.missing_youtube && PC.missing_youtube.length ? ` (sans couverture YouTube : ${PC.missing_youtube.map(esc).join(', ')})` : ''}.` : '';
-  const pc = $(`<div class="card" id="poll-reference"><h2>Sondages publiés de référence</h2><p class="sub">Les ${PR.polls.length} sondages les plus récents d'instituts établis (un par institut), la moyenne pondérée de tous les sondages retenus${VE && VE.fit.calibrated ? " et le score YouTube exploratoire" : ''}. Source : ${esc(PR.source || '—')}${PR.as_of ? `, terrain jusqu'au ${esc(PR.as_of)}` : ''}.${calNote}</p><div class="scroll"></div></div>`);
-  app.appendChild(pc);
-  const est = {}; if (VE) VE.table.forEach(r=>{ if (r.estimate_on_poll_field != null) est[r.candidate] = r.estimate_on_poll_field; });
-  const names = Object.keys(PR.average).sort((a,b)=>PR.average[b]-PR.average[a]);
-  const safe = (u) => /^https?:\/\//.test(u||'') ? u : null;
-  const head = PR.polls.map(p=>`<th class="num">${esc(p.institute)}<br><span class="sub">${esc(p.end)} · n=${p.sample}${safe(p.link)?` · <a href="${esc(safe(p.link))}" target="_blank" rel="noopener">notice</a>`:''}</span></th>`).join('');
-  pc.querySelector('.scroll').innerHTML = `<table><thead><tr><th>Candidat</th>${head}<th class="num">Moyenne<br><span class="sub">pondérée</span></th>${Object.keys(est).length?'<th class="num">Score<br><span class="sub">YouTube exploratoire</span></th>':''}</tr></thead><tbody>${
-    names.map(n=>`<tr><td>${esc(n)}</td>${PR.polls.map(p=>`<td class="num">${p.shares[n]==null?'—':fmt(p.shares[n],1)+' %'}</td>`).join('')}<td class="num"><b>${fmt(PR.average[n],1)} %</b></td>${Object.keys(est).length?`<td class="num">${est[n]==null?'—':fmt(est[n],1)+' %'}</td>`:''}</tr>`).join('')}</tbody></table>`;
-}
+{ const pc = document.getElementById('poll-reference'); if (pc) app.appendChild(pc); }   // rendered server-side whenever the poll average has values
 const cTrend = card('trend', 'Évolution hebdomadaire', `Part d'attention par semaine de publication (${D.trend.series.length} premiers candidats), sans décroissance temporelle.`);
 const ST = M.stance && M.stance.candidates ? M.stance : null;
 const cStance = ST ? card('stance', 'Soutien ou critique dans les commentaires', `Position des commentateurs uniques envers chaque candidat (un avis par personne et par candidat). Méthode : ${esc(ST._backend || '?')}. Les commentateurs ne sont pas un échantillon représentatif des électeurs.`) : null;
