@@ -69,6 +69,9 @@ jobs:
         if: steps.publish.outputs.status == 'ready'
         uses: cloudflare/wrangler-action@v3
         with:
+          # pinned: the action otherwise installs Wrangler 3.90.0, which can't read wrangler.jsonc
+          # (JSON config needs 3.91+), so it sees no environments or assets and fails
+          wranglerVersion: "4.170.0"
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --env production

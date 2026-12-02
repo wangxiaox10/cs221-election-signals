@@ -169,6 +169,9 @@ def test_deploy_config_and_workflow():
     assert "if: steps.publish.outputs.status == 'ready'" in wf                       # gate before deploy
     assert "upload-artifact" in wf and "path: site/public" in wf and "path: runs" not in wf
     assert "permissions:\n  contents: read" in wf
+    # wrangler-action's default Wrangler (3.90.0) can't read wrangler.jsonc: the version must be pinned to 4.x
+    m = re.search(r'wranglerVersion:\s*"(\d+)\.(\d+)\.(\d+)"', wf)
+    assert m and int(m.group(1)) >= 4, "pin wranglerVersion to a Wrangler 4 release"
     assert "site/public/" in (root / ".gitignore").read_text(encoding="utf-8")
 
 
