@@ -74,9 +74,13 @@ def test_no_collect_builds_dashboard_and_summary():
         assert (run / f).is_file(), f
     assert (runs / "latest" / "dashboard.html").read_bytes() == (run / "dashboard.html").read_bytes()
     s = json.loads((runs / "latest" / "summary.json").read_text(encoding="utf-8"))
-    assert s["run"]["status"] == "ok" and s["run"]["collected"] is False and s["run"]["polls"] is False
+    # the polls step follows polls_2027.csv: built when it has rows (as on main since #23), skipped otherwise
+    has_polls = pipeline.csv_has_rows(pipeline.ROOT / "polls_2027.csv")
+    assert s["run"]["status"] == "ok" and s["run"]["collected"] is False and s["run"]["polls"] is has_polls
     assert [x["step"] for x in s["run"]["steps"]] == ["collect", "polls", "rank"]
-    assert s["ranking"][0]["rank"] == 1 and s["videos_attributed"] > 0 and s["poll_comparison"] is None
+    assert s["ranking"][0]["rank"] == 1 and s["videos_attributed"] > 0
+    assert (s["poll_comparison"] is None) is not has_polls or s["poll_calibration"]["available"] is False
+    assert ("poll_reference" in s) is has_polls
     assert "rank done" in (run / "run.log").read_text(encoding="utf-8")
 
 
