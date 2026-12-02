@@ -6,6 +6,10 @@ pipeline.py — run the whole analysis with one command and get a dashboard.
     python pipeline.py --stance --stance-backend nli --open   # same, with the zero-shot NLI classifier
     python pipeline.py --no-collect           # re-rank the latest collection without calling the API
 
+The dashboard has two tabs, the 2027 outlook and Historical Backtests, and a 7/14/30-day lookback
+selector. The Historical tab reads the saved report backtests/pres2022.json (backtest_report.py)
+when it exists, and otherwise shows the official 2022 results with the uniform baseline.
+
 Steps
   1. collect   videos from the channel panel (run_ranker.py), needs YOUTUBE_API_KEY
   2. polls     build polls.json from polls_2027.csv when it has rows (polls.py); skipped otherwise
@@ -153,6 +157,8 @@ def main(argv=None) -> int:
     ap.add_argument("--keep-days", type=int, default=30,
                     help="delete run folders older than this many days, 0 to keep all (default 30)")
     ap.add_argument("--open", action="store_true", help="open the dashboard in the browser when done")
+    ap.add_argument("--backtest", type=Path, default=ROOT / "backtests" / "pres2022.json",
+                    help="saved historical backtest for the Historical tab (default backtests/pres2022.json)")
     args = ap.parse_args(argv)
     # Paths given on the command line are relative to where the pipeline is run from, but the steps
     # run with the repository as their working directory: make them absolute before building arguments.
@@ -228,11 +234,12 @@ def main(argv=None) -> int:
     # 3. stance
     stance = None
     if ok and args.stance:
-        comments, stance = run_dir / "comments.json", run_dir / "stance.json"
+        comments, stance, labels = run_dir / "comments.json", run_dir / "stance.json", run_dir / "stance_labels.json"
         ok = (r.step("comments", ["stance.py", "fetch", "--videos", str(videos), "--out", str(comments),
                                   "--max-pages", str(args.comment_pages)])
               and r.step("stance", ["stance.py", "classify", "--videos", str(videos), "--comments", str(comments),
-                                    "--backend", args.stance_backend, "--out", str(stance)]))
+                                    "--backend", args.stance_backend, "--out", str(stance),
+                                    "--labels-out", str(labels)]))
 
     # 4. rank + dashboard
     dashboard, summary_path = run_dir / "dashboard.html", run_dir / "summary.json"
@@ -242,7 +249,11 @@ def main(argv=None) -> int:
         if polls:
             rank_args += ["--polls", str(polls)]
         if stance:
-            rank_args += ["--stance", str(stance)]
+            rank_args += ["--stance", str(stance), "--stance-labels", str(labels)]
+        if args.backtest and Path(args.backtest).is_file():
+            rank_args += ["--backtest", str(args.backtest)]
+        else:
+            r.log(f"   no saved backtest at {args.backtest}: the Historical tab shows official results only")
         ok = r.step("rank", rank_args)
 
     # run record: the step list goes into summary.json so a mailer can report failures too

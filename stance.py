@@ -320,6 +320,20 @@ def aggregate(labelled) -> dict:
     return dict(sorted(out.items(), key=lambda kv: -kv[1]["authors"]))
 
 
+def label_records(labelled) -> list[dict]:
+    """Per-(comment, target) labels as plain records, so they can be saved once and re-aggregated per
+    lookback window without classifying again (#24)."""
+    return [{"videoId": c["videoId"], "author": c["author"], "publishedAt": c.get("publishedAt"),
+             "target": t, "label": label} for c, t, label, _ in labelled]
+
+
+def aggregate_labels(records: list[dict], video_ids=None) -> dict:
+    """aggregate() over saved label records, optionally only those on `video_ids`."""
+    keep = video_ids if video_ids is None else set(video_ids)
+    return aggregate(({"author": r["author"]}, r["target"], r["label"], None)
+                     for r in records if keep is None or r["videoId"] in keep)
+
+
 def support_ranking(candidates: dict, attention_order: list[str] | None = None, min_expressed: int = 30) -> list[dict]:
     """Rank candidates by commenter support, support / (support + oppose) over unique commenters.
 
@@ -423,6 +437,7 @@ def main(argv=None):
                         "newest first and flags videos whose walk hit --max-pages before reaching it")
     c = sub.add_parser("classify", parents=[common]); c.add_argument("--videos", required=True); c.add_argument("--comments", required=True)
     c.add_argument("--backend", default="lexicon", choices=("lexicon", "nli")); c.add_argument("--out", default="stance.json")
+    c.add_argument("--labels-out", help="also save per-comment labels, for per-window aggregation on the dashboard")
     e = sub.add_parser("export-sample", parents=[common]); e.add_argument("--videos", required=True); e.add_argument("--comments", required=True)
     e.add_argument("--n", type=int, default=300); e.add_argument("--out", default="label_me.csv")
     v = sub.add_parser("evaluate", parents=[common]); v.add_argument("--labels", required=True)
@@ -452,7 +467,11 @@ def main(argv=None):
               file=sys.stderr)
     elif args.cmd == "classify":
         clf = get_classifier(args.backend, candidates=candidates)
-        result = aggregate(label_comments(_load(args.videos), load_comments(args.comments), clf, ranker))
+        records = label_records(label_comments(_load(args.videos), load_comments(args.comments), clf, ranker))
+        result = aggregate_labels(records)
+        if args.labels_out:
+            json.dump({"_backend": clf.name, "_candidates": args.candidates, "labels": records},
+                      open(args.labels_out, "w", encoding="utf-8"), ensure_ascii=False)
         json.dump({"_backend": clf.name, "_candidates": args.candidates, "candidates": result}, open(args.out, "w", encoding="utf-8"),
                   ensure_ascii=False, indent=2)
         print(f"{'candidate':<26} {'authors':>7} {'support':>8} {'oppose':>7} {'support share (95% CI)':>24}")
