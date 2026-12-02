@@ -236,6 +236,33 @@ python test_stance.py
 
 Commenters aren't a representative sample of voters. Brigading, bots and sarcasm are common, and channels moderate differently. Use stance as one more input next to attention and polls, not as a vote estimate.
 
+## Weekly stance history (#32)
+
+The trend charts and weekly direction calls (#33, #34) need per-candidate support week after week, for months. The comments behind those numbers can't be kept that long: the YouTube API terms require collected data to be refreshed or deleted within 30 days. So each run saves only **weekly aggregates** to `history/stance_weekly.jsonl`. These are counts of commenters per candidate and stance, with no comment text, commenter or comment IDs, or anything else that identifies a person. That file is the one thing the scheduled run commits.
+
+```powershell
+python pipeline.py --stance --history history/stance_weekly.jsonl
+```
+
+- **Opt-in:** without `--history`, nothing is written, so test runs and local experiments don't touch the committed file. The history also only grows from fresh collections: `--no-collect` re-ranking skips it.
+- **Weeks** run Monday 00:00 to Monday 00:00, Paris time, by comment date.
+- **Same footing every week:** a week counts the comments posted in it on videos published that week or in the 7 days before. Every week is then counted from the same kind of video set, whatever the run's 30-day collection window.
+- **One stance per commenter, candidate and week:** the majority of their comments that week, ties → neutral.
+- **Each line** (one per week, candidate, roster and classifier) holds:
+  - the raw counts (supportive, critical, neutral, commenters, comments, videos, channels);
+  - the shrunk support share and its 90 % interval (20 pseudo-commenters towards that week's pooled share);
+  - coverage, the collection window and the git commit.
+- **Coverage:** a week is *complete* only if it had ended at collection time and the collection window covers it and its 7-day video lookback; otherwise it's *partial*, with the reason.
+- **Reruns:** a rerun of a week replaces its lines, but a complete week is never replaced by a partial recount.
+- **Sampling caveat:** comments are fetched by relevance, 3 pages per video by default, so a week's count is a sample of its comments, not all of them.
+
+The file can also be updated by hand from a run folder:
+
+```powershell
+python trend_history.py update --labels runs/<run>/stance_labels.json --videos runs/<run>/videos.json `
+    --as-of 2026-12-07T05:00:00Z --window-start 2026-11-07T05:00:00Z --history history/stance_weekly.jsonl
+```
+
 ## Exploratory YouTube score (attention × support)
 
 With `--stance`, the dashboard adds an exploratory **attention × support** score. With `--polls`, it also adds a table of reference polls. `pipeline.py --stance` does both.
