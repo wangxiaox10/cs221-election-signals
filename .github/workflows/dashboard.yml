@@ -1,0 +1,95 @@
+# Build the election dashboard and publish it on Cloudflare (#13).
+#
+# Weekly on Monday morning (production) and on demand (preview or production). A run that fails,
+# falls in an election blackout window or comes after the project end deploys nothing, so the last
+# good dashboard stays online. GitHub e-mails the maintainer when a scheduled run fails.
+#
+# Secrets live in two GitHub environments, "preview" and "production" (Settings → Environments):
+#   YOUTUBE_API_KEY        YouTube Data API key (collection only)
+#   CLOUDFLARE_API_TOKEN   least-privilege token: Account › Workers Scripts › Edit, plus
+#                          Zone › Workers Routes › Edit on xiaowang.dev (production only)
+#   CLOUDFLARE_ACCOUNT_ID  the account that owns the Worker
+name: Dashboard
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"          # Mondays 05:23 UTC (06:23 / 07:23 Paris)
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Where to deploy"
+        type: choice
+        options: [preview, production]
+        default: preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard-${{ inputs.target || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: ${{ inputs.target || 'production' }}
+      url: ${{ (inputs.target || 'production') == 'production' && 'https://election.xiaowang.dev' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install numpy
+
+      - name: Run the pipeline (collect, polls, stance, rank, dashboard)
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        # run.log and the collected data stay on the runner: nothing from runs/ is uploaded
+        run: python pipeline.py --stance --runs-dir runs --keep-days 0
+
+      - name: Validate and assemble the public site
+        id: publish
+        # exit 3 (blackout) and 4 (archived) are expected outcomes, not failures
+        run: |
+          set +e
+          python publish.py --run runs/latest --out site/public --github-output "$GITHUB_OUTPUT"
+          code=$?
+          if [ $code -ne 0 ] && [ $code -ne 3 ] && [ $code -ne 4 ]; then exit $code; fi
+          exit 0
+
+      - name: Keep the published files for rollback
+        if: steps.publish.outputs.status == 'ready'
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-${{ inputs.target || 'production' }}-${{ github.run_number }}
+          path: site/public
+          retention-days: 90
+
+      - name: Deploy to Cloudflare
+        if: steps.publish.outputs.status == 'ready'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --env ${{ inputs.target || 'production' }}
+
+      - name: Summary
+        if: always()
+        env:
+          STATUS: ${{ steps.publish.outputs.status || 'not reached' }}
+          CUTOFF: ${{ steps.publish.outputs.data_cutoff }}
+          REASON: ${{ steps.publish.outputs.reason }}
+          TARGET: ${{ inputs.target || 'production' }}
+        run: |
+          {
+            echo "### Dashboard: ${STATUS} (${TARGET})"
+            echo ""
+            echo "- data cutoff: ${CUTOFF:-n/a}"
+            [ -n "$REASON" ] && echo "- reason: ${REASON}"
+            [ "$STATUS" != "ready" ] && echo "- nothing was deployed: the last good dashboard is still online"
+          } >> "$GITHUB_STEP_SUMMARY"
