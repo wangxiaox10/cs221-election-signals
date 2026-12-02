@@ -1,0 +1,23 @@
+// Cloudflare Worker serving the election dashboard as static assets only (#13). No Worker code
+// runs: every request is answered from ./site/public, which publish.py fills with the approved
+// files (dashboard, 404 page, release.json, _headers) after validating a pipeline run.
+//
+//   npx wrangler deploy --env production   # https://election.xiaowang.dev
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "election-dashboard",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./site/public",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  },
+  "workers_dev": false,
+  "env": {
+    "production": {
+      "name": "election-dashboard",
+      "workers_dev": false,
+      "routes": [{ "pattern": "election.xiaowang.dev", "custom_domain": true }]
+    }
+  }
+}

@@ -60,6 +60,43 @@ The tab is built to take more elections later: the 2024 European and legislative
 
 **Tests.** `python test_lookback_backtest.py` covers the report, window boundaries, missing data and window switching. The navigation check drives the page in jsdom when Node and `jsdom` are installed (`npm install jsdom`), and is skipped otherwise.
 
+## Publishing on Cloudflare (#13)
+
+The public site is **https://election.xiaowang.dev**: a Cloudflare Worker that serves static files only (`wrangler.jsonc`, no Worker code). The apex site at `xiaowang.dev` is untouched. Visitors see both tabs without signing in.
+
+**What gets published.** `publish.py` validates a pipeline run and writes the only four files that go online: `index.html` (the dashboard), `404.html`, `release.json` (status, data cutoff, window states, commit) and `_headers` (a strict Content-Security-Policy and no-referrer).
+
+It refuses to publish in these cases, and the last good dashboard stays online:
+- the run failed;
+- the dashboard lacks either tab or the lookback selector;
+- the page contains an API key, the value of a secret environment variable, comment text, commenter identifiers or an e-mail address.
+
+Collected videos, comments, stance labels and `run.log` never leave the runner, and the workflow uploads only `site/public`.
+
+**Calendar** (`site/config.json`, Europe/Paris time). Nothing is published from Saturday 00:00 to Sunday 20:00 around each round (17–18 April and 1–2 May 2027). That follows loi n° 77-808 art. 11, which bans publishing, distributing or commenting on any electoral poll the day before and the day of each round, including polls already published. After 2 May 2027 20:00, runs stop deploying and the site stays online as an archive. Exit codes: `0` ready, `3` paused (blackout), `4` archived, `1` invalid.
+
+> **Before going live, confirm the publication rules.** The current site would keep showing the last published polls during a blackout. Whether leaving already-published polls online counts as "diffusion" is a legal question this code doesn't settle. If in doubt, publish a build without polls before each Saturday.
+
+### Setup from a fresh checkout
+
+1. **Prerequisites.** Python 3.10+, Node 20+, and the `xiaowang.dev` zone active in your Cloudflare account (Websites → the domain shows "Active").
+2. **Build and check locally.**
+   ```powershell
+   python -m pip install numpy
+   python pipeline.py --stance
+   python publish.py            # → site/public, prints "ready: …; data cutoff …"
+   ```
+3. **Check the build locally.** Run `npx wrangler dev --env production` and check both tabs and the Période selector at the local address Wrangler prints.
+4. **Create a deployment token.** In Cloudflare → My Profile → API Tokens, create a custom token with Account › Workers Scripts › Edit and Zone › Workers Routes › Edit on `xiaowang.dev`. If the custom-domain step fails with an authorisation error, also add Zone › DNS › Edit on that zone.
+5. **Configure GitHub Actions.** In Settings → Environments, create `production` and add `YOUTUBE_API_KEY`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (Workers & Pages → Account details). Restrict deployments to `main`. Leave required reviewers off for unattended weekly updates.
+6. **Run the first deployment.** After merging to `main`, open Actions → Dashboard → Run workflow and use `main`. The Worker attaches `election.xiaowang.dev` as its custom domain. Verify the dashboard loads over HTTPS and check the cutoff in the run summary.
+7. **Scheduled runs.** The same workflow runs every Monday at 05:23 UTC. A failed run leaves the previous dashboard online.
+8. **Historical tab in CI.** The runner has no saved backtest unless `backtests/pres2022.json` is committed. Build it once (see "Dashboard tabs and lookback windows") and commit it; it holds aggregates only. Without it, the tab shows official results and the uniform baseline.
+
+**Rollback** to the last good dashboard. Either list versions with `npx wrangler deployments list --env production` and run `npx wrangler rollback <version-id> --env production`, or download the `site-production-<run>` artifact (kept 90 days) into `site/public` and run `npx wrangler deploy --env production`.
+
+The weekly e-mail digest (D1, Resend, double opt-in) is the second part of #13 and isn't built yet.
+
 ## Run the pilot
 
 1. Enable YouTube Data API v3 in a Google Cloud project and create an API key.
