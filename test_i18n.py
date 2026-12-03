@@ -235,6 +235,16 @@ def test_switching_language_keeps_tab_and_window_and_is_shareable():
     u = unknown["steps"][0]
     assert (u["htmlLang"], u["window"]) == ("en", "30")
 
+    # clicking the language a ?lang= link already shows still saves it, so the next bare visit keeps it
+    (same,) = _drive(path, [{"url": BASE + "?lang=en", "storage": {KEY: "fr"}, "actions": [{"lang": "en"}]}])
+    opened, clicked = same["steps"]
+    assert opened["storage"] == {KEY: "fr"}                               # loading the link alone saves nothing
+    assert clicked["storage"] == {KEY: "en"} and clicked["htmlLang"] == "en"
+    assert clicked["url"] == BASE + "?lang=en"
+    _assert_in_language(clicked, "en")
+    (bare,) = _drive(path, [{"url": BASE, "storage": clicked["storage"]}])
+    assert bare["steps"][0]["htmlLang"] == "en" and bare["steps"][0]["url"] == BASE
+
 
 def test_missing_data_states_in_each_language():
     if not _node_with_jsdom():

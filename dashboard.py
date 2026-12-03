@@ -645,8 +645,10 @@ document.getElementById('tab-live').addEventListener('click', ()=>{ TAB = 'live'
 document.getElementById('tab-hist').addEventListener('click', ()=>{ TAB = 'hist'; syncUrl('#historique'); show(); });
 sel.addEventListener('change', ()=>{ WIN = sel.value; WIN_IN_URL = true; syncUrl(); show(); });
 document.getElementById('lang-switch').addEventListener('click', (e)=>{
-  const b = e.target.closest('button[data-lang]'); if (!b || b.dataset.lang === LANG) return;
-  setLang(b.dataset.lang); LANG_IN_URL = true; stored.set(LANG); syncUrl(); relabel(); show();
+  const b = e.target.closest('button[data-lang]'); if (!b) return;
+  stored.set(b.dataset.lang);  // an explicit click is saved even when that language is already shown (e.g. via ?lang=)
+  if (b.dataset.lang === LANG) return;
+  setLang(b.dataset.lang); LANG_IN_URL = true; syncUrl(); relabel(); show();
 });
 relabel(); show();
 let rt; addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(()=>{ if (CURRENT_DRAW) CURRENT_DRAW(); }, 120); });

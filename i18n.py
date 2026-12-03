@@ -294,8 +294,8 @@ MESSAGES: dict[str, dict[str, str]] = {
     "est.tip.attention": _m("Attention {a}", "Attention {a}", "关注度 {a}"),
     "est.tip.support": _m("Soutien {raw} → {shrunk} après lissage", "Support {raw} → {shrunk} after smoothing",
                           "支持度 {raw} → 平滑后 {shrunk}"),
-    "est.tip.support_raw": _m("{v} brut sur {n} avis", "{v} raw from {n} views", "原始 {v}（{n} 个表态）"),
-    "est.tip.no_views": _m("aucun avis", "no views", "无表态"),
+    "est.tip.support_raw": _m("{v} brut sur {n} avis", "{v} raw, based on {n} commenters who took a position", "原始 {v}（{n} 个表态）"),
+    "est.tip.no_views": _m("aucun avis", "no expressed positions", "无表态"),
     "est.foot.pale": _m("Barres pâles : pas de données de soutien (aucun ajustement).",
                         "Pale bars: no support data (no adjustment).", "浅色条：无支持度数据（未调整）。"),
     "est.foot.no_yt": _m("Sondés sans couverture YouTube (score 0, gardés dans la comparaison) : {names}.",
@@ -426,10 +426,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "<b>窗口与截止时间。</b>使用 {start} 至 {cutoff}（选举静默期开始）之间发布的视频，之后的内容一概不用。"),
     "hist.how.attribution": _m(
         "<b>Attribution.</b> Une vidéo est attribuée aux candidats de 2022 que nomment son titre et sa description "
-        "(liste de 2022) ; une vidéo sur plusieurs candidats est partagée entre eux.",
+        "(liste de 2022) ; l'attention d'une vidéo sur plusieurs candidats est répartie selon le poids de chaque "
+        "correspondance.",
         "<b>Attribution.</b> A video is attributed to the 2022 candidates named in its title and description (2022 "
-        "list); a video about several candidates is split between them.",
-        "<b>归属。</b>视频归属于其标题和描述中提到的 2022 年候选人（2022 年名单）；涉及多位候选人的视频在他们之间平分。"),
+        "list); a video about several candidates has its attention divided in proportion to each candidate's "
+        "match weight.",
+        "<b>归属。</b>视频归属于其标题和描述中提到的 2022 年候选人（2022 年名单）；涉及多位候选人的视频，其关注度按匹配权重分配。"),
     "hist.how.attention": _m(
         "<b>Attention.</b> Mêmes réglages que le tableau en direct, mais la portée est le nombre de commentaires "
         "publiés avant le seuil : vues et likes d'époque ne sont pas récupérables (les totaux d'aujourd'hui incluent "
