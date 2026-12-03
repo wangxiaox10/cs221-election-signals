@@ -273,7 +273,12 @@ def build(summary: dict, release: dict, previous: dict | None, cfg: dict) -> dic
     tz = ZoneInfo(cfg["timezone"])
     m = metric(summary)
     win = summary.get("ranking_window") or {}
-    cutoff = _day(release.get("data_cutoff") or win.get("end") or summary.get("window_end"), tz)
+    # The outlook refreshes daily, but a commenter digest is keyed to the finished week.
+    if m == "commenters":
+        source_cutoff = win.get("end")
+    else:
+        source_cutoff = release.get("data_cutoff") or win.get("end") or summary.get("window_end")
+    cutoff = _day(source_cutoff, tz)
     if not cutoff:
         raise NoDigest("invalid", "no data cutoff in release.json or summary.json")
     published_iso = release.get("published_at") or summary.get("generated_at")
