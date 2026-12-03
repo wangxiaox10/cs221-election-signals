@@ -144,16 +144,122 @@ def test_leak_scan_blocks_comment_text_and_addresses():
         assert "RESEND_API_KEY" in str(e)
 
 
-def test_between_rounds_marks_first_round_material_as_historical():
-    s = summary(1, window_end="2027-04-25T05:00:00+00:00")
-    r = {"status": "ready", "data_cutoff": "2027-04-25T05:00:00+00:00"}
-    _, files = write(s, r)
-    assert "Le premier tour a eu lieu le 18 avril 2027" in files["edition.fr.txt"]
-    assert "SONDAGES DU PREMIER TOUR" not in files["edition.fr.txt"]
-    assert "Sondages du premier tour (historique)" in files["edition.fr.txt"]
-    s["poll_reference"]["polls"][0]["round"] = 2
-    _, files = write(s, r)
-    assert "Nouveaux sondages" in files["edition.fr.txt"]
+def _between_polls():
+    """A first-round poll and a run-off poll from the same survey, plus a poll with no round."""
+    shares1 = {"Marine Le Pen": 33.0, "Jean-Luc Mélenchon": 14.0}
+    return [{"id": "20270424_ifop", "institute": "Ifop", "end": "2027-04-23", "sample": 1004, "round": 1, "shares": shares1},
+            {"id": "20270424_ifop", "institute": "Ifop", "end": "2027-04-23", "sample": 1004, "round": 2,
+             "hypothesis": "Le Pen / Philippe", "shares": {"Marine Le Pen": 47.0, "Édouard Philippe": 53.0}},
+            {"id": "20270422_odoxa", "institute": "Odoxa", "end": "2027-04-22", "sample": 1200, "shares": shares1}]
+
+
+def test_polls_are_labelled_by_round_between_the_rounds():
+    end = "2027-04-25T05:00:00+00:00"
+    s = summary(1, window_end=end, generated_at=end)
+    s["poll_reference"]["polls"] = _between_polls()
+    _, files = write(s, {"status": "ready", "data_cutoff": end, "published_at": "2027-04-25T05:10:00Z"})
+    fr, en = files["edition.fr.txt"], files["edition.en.txt"]
+    assert "Le premier tour a eu lieu le 18 avril 2027" in fr
+    # never one "New polls" heading over both rounds: the run-off first, then the first round as history
+    assert "Nouveaux sondages\n" not in fr and "New polls\n" not in en
+    r2, r1, unk = (en.index(h) for h in ("New run-off polls", "First-round polls (historical)", "New polls (round not stated)"))
+    assert r2 < r1 < unk
+    assert "Édouard Philippe 53" in en[r2:r1] and "Mélenchon" not in en[r2:r1]
+    assert "Ifop" in en[r1:unk] and "Philippe" not in en[r1:unk] and "Odoxa" in en[unk:]
+    for lang in digest.LANGS:                                   # the HTML has the same separate headings
+        html = files[f"edition.{lang}.html"]
+        assert sum(f">{digest.t(k, lang)}</h2>" in html for k in ("polls.h.r2", "polls.h.r1.historic", "polls.h.unknown")) == 3
+        assert f">{digest.t('polls.h', lang)}</h2>" not in html
+    assert "New run-off polls</h2>" in files["edition.en.html"]
+    assert "First-round polls (historical)</h2>" in files["edition.en.html"]
+    # a poll without its own round takes the round its reference was built for
+    s["poll_reference"]["round"] = 1
+    _, files = write(s, {"status": "ready", "data_cutoff": end, "published_at": "2027-04-25T05:10:00Z"})
+    en = files["edition.en.txt"]
+    assert "round not stated" not in en and "Odoxa" in en[en.index("First-round polls (historical)"):]
+
+
+def test_phase_follows_the_publication_date_not_the_data_cutoff():
+    cutoff = "2027-04-17T05:00:00+00:00"                       # data ends the day before the first round
+    s = summary(1, window_end=cutoff, generated_at=cutoff)
+    s["poll_reference"]["polls"] = [dict(p, end="2027-04-15") for p in _between_polls()[:1]]
+    before = write(s, {"status": "ready", "data_cutoff": cutoff, "published_at": "2027-04-17T06:00:00Z"})[1]
+    assert "premier tour a eu lieu" not in before["edition.fr.txt"]
+    assert "New first-round polls" in before["edition.en.txt"]
+    # the same data published after the vote: the first round is held, its figures are history
+    meta, after = write(s, {"status": "ready", "data_cutoff": cutoff, "published_at": "2027-04-20T07:00:00Z"})
+    assert meta["edition_id"] == "2027-04-17" and meta["published"] == "2027-04-20" and meta["phase"] == "between"
+    assert "Le premier tour a eu lieu le 18 avril 2027" in after["edition.fr.txt"]
+    assert "First-round polls (historical)" in after["edition.en.txt"] and "New first-round polls" not in after["edition.en.txt"]
+    # the reviewer's case: built on 22 April with a 17 April cutoff
+    assert write(s, {"status": "ready", "data_cutoff": cutoff, "published_at": "2027-04-22T08:00:00Z"})[0]["phase"] == "between"
+    # the vote day itself is still before; Paris time decides the day
+    assert write(s, {"status": "ready", "data_cutoff": cutoff, "published_at": "2027-04-18T21:59:00Z"})[0]["phase"] == "before"
+    assert write(s, {"status": "ready", "data_cutoff": cutoff, "published_at": "2027-04-18T22:00:00Z"})[0]["phase"] == "between"
+    # after the run-off: both rounds are history, with its own intro
+    meta, done = write(s, {"status": "ready", "data_cutoff": cutoff, "published_at": "2027-05-04T07:00:00Z"})
+    assert meta["phase"] == "after" and "The second round took place on 2 May 2027" in done["edition.en.txt"]
+    assert "first round took place" not in done["edition.en.txt"]
+    # older release.json files without published_at fall back to the run's generated_at, never the cutoff
+    s2 = dict(s, generated_at="2027-04-20T07:00:00+00:00")
+    assert write(s2, {"status": "ready", "data_cutoff": cutoff})[0]["phase"] == "between"
+    try:
+        write(dict(s, generated_at=None), {"status": "ready", "data_cutoff": cutoff})
+        raise AssertionError("expected NoDigest")
+    except digest.NoDigest as e:
+        assert e.status == "invalid" and "publication time" in str(e)
+
+
+def history_summary(end="2026-12-14T05:00:00Z"):
+    """A summary shaped like pipeline.py --from-history's (#34): commenters, no videos, no polls."""
+    rows = [("Marine Le Pen", 32.2, 140), ("Éric Zemmour", 31.3, 136), ("Jean-Luc Mélenchon", 31.0, 135)]
+    return {"generated_at": end, "source": "history", "ranking_metric": "commenters",
+            "ranking_window": {"start": "2026-11-15T23:00:00Z", "end": "2026-12-13T23:00:00Z", "days": 30},
+            "window_days": 30, "ranking": [{"rank": i, "candidate": c, "share": v, "ci90": [v - 4, v + 4], "commenters": n}
+                                            for i, (c, v, n) in enumerate(rows, 1)],
+            "windows": {"7": {"state": "complete"}, "30": {"state": "partial"}}, "run": {"status": "ok", "steps": []}}
+
+
+def test_summary_contract_commenters_from_stored_history():
+    meta, files = write(history_summary(), {"status": "ready", "data_cutoff": "2026-12-13T23:00:00Z",
+                                            "published_at": "2026-12-14T06:30:00Z"})
+    en, fr = files["edition.en.txt"], files["edition.fr.txt"]
+    assert meta["ranking_metric"] == "commenters" and meta["snapshot"]["metric"] == "commenters"
+    assert "Commenters on YouTube" in en and "Attention on YouTube" not in en and "Commentateurs sur YouTube" in fr
+    assert "not a representative sample" in en and "they are not from YouTube" in en
+    assert "YouTube data from 16 November 2026 to 14 December 2026" in en          # from ranking_window, Paris days
+    assert "No attributed video" not in en                                           # videos aren't part of this metric
+    assert "New polls" not in en and "No new poll" not in en                         # no poll data: no polls section
+    assert "30-day window: partial" in en
+    # the previous edition ranked attention: the commenter ranking isn't compared with it
+    att, _ = write(summary(1), release(1))
+    meta, files = write(history_summary(), {"status": "ready", "data_cutoff": "2026-12-13T23:00:00Z",
+                                            "published_at": "2026-12-14T06:30:00Z"}, prev=att)
+    en = files["edition.en.txt"]
+    assert "First edition" in en and "Changes since" not in en and " new" not in en and "↑" not in en
+    # an unknown metric, or rows without intervals, are refused rather than mislabelled
+    for bad in (dict(history_summary(), ranking_metric="views"),
+                dict(history_summary(), ranking=[{"rank": 1, "candidate": "X", "share": 50.0}])):
+        try:
+            write(bad, {"status": "ready", "data_cutoff": "2026-12-13T23:00:00Z", "published_at": "2026-12-14T06:30:00Z"})
+            raise AssertionError("expected NoDigest")
+        except digest.NoDigest as e:
+            assert e.status == "invalid"
+
+
+def test_a_surveys_run_off_result_is_new_after_its_first_round_was_shown():
+    end1, end2 = "2027-04-19T05:00:00+00:00", "2027-04-26T05:00:00+00:00"
+    p1, p2 = _between_polls()[:2]
+    s1 = summary(1, window_end=end1, generated_at=end1)
+    s1["poll_reference"]["polls"] = [p1]
+    prev, _ = write(s1, {"status": "ready", "data_cutoff": end1, "published_at": "2027-04-19T05:10:00Z"})
+    s2 = summary(1, window_end=end2, generated_at=end2)
+    s2["poll_reference"]["polls"] = [p1, p2]                  # same survey id, now with its run-off result
+    meta, files = write(s2, {"status": "ready", "data_cutoff": end2, "published_at": "2027-04-26T05:10:00Z"}, prev=prev)
+    en = files["edition.en.txt"]
+    assert "New run-off polls" in en and "Édouard Philippe 53" in en
+    assert "First-round polls" not in en                       # the first-round result was already shown
+    assert meta["snapshot"]["poll_ids"] == ["20270424_ifop|r1|", "20270424_ifop|r2|Le Pen / Philippe"]
 
 
 def test_html_is_self_contained_and_text_reads_alone():

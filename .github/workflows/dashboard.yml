@@ -1,11 +1,17 @@
 # Build the election dashboard and publish it on Cloudflare (#13).
 #
-# Weekly on Monday morning and on demand. A run that fails,
-# falls in an election blackout window or comes after the project end deploys nothing, so the last
-# good dashboard stays online. GitHub e-mails the maintainer when a scheduled run fails.
+# The page is built only from stored data (#34): the weekly stance totals and the logged direction
+# calls, downloaded from the "Stance trends" workflow's stance-history artifact, and the polls in
+# polls_2027.csv. Publishing makes no YouTube API calls and pushes nothing. It runs after each
+# successful "Stance trends" run, daily as a fallback, and on demand. A run that fails, falls in an
+# election blackout window or comes after the project end deploys nothing, so the last good dashboard
+# stays online. GitHub e-mails the maintainer when a scheduled run fails.
+#
+# Retention (README, "Data retention"): the published files embed the weekly totals and calls, so
+# the rollback artifact lives 2 days, like the stance-history artifact.
 #
 # Secrets live in the "production" GitHub environment (Settings → Environments):
-#   YOUTUBE_API_KEY        YouTube Data API key (collection only)
+#   YOUTUBE_API_KEY        YouTube Data API key (only for a manual 2022 backtest refresh)
 #   CLOUDFLARE_API_TOKEN   least-privilege token: Account › Workers Scripts › Edit and
 #                          Account › D1 › Edit, plus Zone › Workers Routes › Edit on xiaowang.dev
 #   CLOUDFLARE_ACCOUNT_ID  the account that owns the Worker
@@ -17,8 +23,11 @@
 name: Dashboard
 
 on:
+  workflow_run:
+    workflows: ["Stance trends"]  # right after each daily collection
+    types: [completed]
   schedule:
-    - cron: "23 5 * * 1"          # Mondays 05:23 UTC (06:23 / 07:23 Paris)
+    - cron: "23 6 * * *"          # daily 06:23 UTC, a fallback if the collection didn't trigger a build
   workflow_dispatch:
     inputs:
       refresh_2022_backtest:
@@ -41,6 +50,8 @@ concurrency:
 
 jobs:
   build-and-deploy:
+    # after a collection, only when it succeeded (a failed one leaves the last good page online)
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
@@ -48,6 +59,8 @@ jobs:
       url: https://election.xiaowang.dev
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
 
       - uses: actions/setup-python@v5
         with:
@@ -103,11 +116,41 @@ jobs:
               raise SystemExit("2022 collection did not yield enough coverage for the attention backtest.")
           PY
 
-      - name: Run the pipeline (collect, polls, stance, rank, dashboard)
+      - name: Download the stored weekly totals and calls
         env:
-          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-        # run.log and the collected data stay on the runner: nothing from runs/ is uploaded
-        run: python pipeline.py --stance --runs-dir runs --keep-days 0
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_RUN: ${{ github.event.workflow_run.id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        shell: bash
+        run: |
+          run_id="$TRIGGER_RUN"            # the collection that triggered this build, else the latest one
+          if [ -z "$run_id" ]; then
+            run_id=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=stance-history&per_page=100" |
+              jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+                [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+                  and (.workflow_run.head_repository_id | tostring) == $repo)]
+                | sort_by(.created_at) | last | .workflow_run.id // empty')
+          fi
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name stance-history --dir history
+          else
+            echo "no stance history artifact: the page shows its empty states"
+          fi
+          # deploys since that collection may have published calls: their first-publication times
+          pub_run=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=call-publications&per_page=100" |
+            jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+              and (.workflow_run.head_repository_id | tostring) == $repo)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$pub_run" ]; then
+            gh run download "$pub_run" --repo "$GITHUB_REPOSITORY" --name call-publications --dir "$RUNNER_TEMP/pub" || true
+          fi
+          python trends.py publications --merge "$RUNNER_TEMP/pub/publications.jsonl"
+
+      - name: Build the dashboard from the stored weekly totals (no API calls)
+        # run.log stays on the runner: nothing from runs/ or history/ is uploaded except the site
+        run: python pipeline.py --from-history --runs-dir runs --keep-days 0
 
       - name: Validate and assemble the public site
         id: publish
@@ -141,7 +184,7 @@ jobs:
         with:
           name: digest-${{ steps.digest.outputs.edition_id }}-${{ github.run_number }}
           path: site/digest
-          retention-days: 90
+          retention-days: 2                # built from the weekly totals (README, "Data retention")
 
       - name: Keep the published files for rollback
         if: steps.publish.outputs.status == 'ready'
@@ -149,7 +192,7 @@ jobs:
         with:
           name: site-production-${{ github.run_number }}
           path: site/public
-          retention-days: 90
+          retention-days: 2
 
       - name: Keep the aggregate 2022 backtest for the next run
         if: steps.publish.outputs.status == 'ready' && hashFiles('backtests/pres2022.json') != ''
@@ -178,6 +221,20 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4.170.0"
           command: deploy --config wrangler.jsonc --env production
+
+      - name: Record when the calls on this page first went public
+        # TREND_RULE.md: a call is scored only against polls starting after the day it was first
+        # published. Only a successful deploy publishes; a failed or skipped one records nothing.
+        if: steps.deploy.outcome == 'success'
+        run: python trends.py publications --record-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Keep the publication times for the next collection
+        if: steps.deploy.outcome == 'success' && hashFiles('history/publications.jsonl') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: call-publications
+          path: history/publications.jsonl
+          retention-days: 2
 
       - name: Send the digest edition
         id: send

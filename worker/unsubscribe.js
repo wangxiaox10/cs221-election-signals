@@ -9,6 +9,9 @@
 // Token: "<id>.<hex HMAC-SHA256(UNSUBSCRIBE_SECRET, 'unsub:v1:<id>:<created_at>')>". created_at is
 // reset when an unsubscribed address signs up again, so links from the old subscription stop working.
 // Unsubscribing deletes the address: only email_hash, status and dates stay, until the purge.
+// A valid link keeps working for as long as its row exists, including the hours between the purge
+// date and the first scheduled purge after it; "already deleted" (410) is only said once the row is
+// gone and the purge date has passed.
 import config from "../site/config.json" with { type: "json" };
 import { projectEnd } from "./calendar.js";
 import { escHtml, hmac, iso, json, normLang, page, readForm, t } from "./signup.js";
@@ -70,13 +73,18 @@ export async function handleUnsubscribe(request, env, now) {
       status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } })
     : page(status, lang, t(title, lang), `<p>${escHtml(t(body, lang))}</p>`);
 
-  if (now >= purgeDate()) return done(410, "page.unsub_title", "page.unsub_expired_body");
   if (!env.DB || !env.UNSUBSCRIBE_SECRET) {
     console.error("unsubscribe: missing binding or secret");
     return done(500, "page.unsub_title", "form.err_server");
   }
   const row = await verify(env.DB, env.UNSUBSCRIBE_SECRET, token);
-  if (!row) return done(400, "page.invalid_title", "page.unsub_invalid_body");
+  if (!row) {
+    // "already deleted" only once the final purge has actually run (it deletes every row at once);
+    // before that, an unknown token is just invalid
+    const purged = now >= purgeDate() && !(await env.DB.prepare("SELECT 1 FROM subscribers LIMIT 1").first());
+    return purged ? done(410, "page.unsub_title", "page.unsub_expired_body")
+                  : done(400, "page.invalid_title", "page.unsub_invalid_body");
+  }
   if (!url.searchParams.get("lang") && row.lang) lang = normLang(row.lang);
 
   if (row.status === "unsubscribed") return done(200, "page.unsubscribed_title", "page.unsubscribed_body");

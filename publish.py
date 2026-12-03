@@ -34,7 +34,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -152,7 +152,7 @@ def validate_run(run: Path) -> tuple[str, dict, dict]:
     return html, summary, payload
 
 
-def release_info(summary: dict, payload: dict, status: str, reason: str) -> dict:
+def release_info(summary: dict, payload: dict, status: str, reason: str, published_at: datetime | None = None) -> dict:
     default = str(payload.get("default_window"))
     w = payload["windows"].get(default, {})
     try:
@@ -163,7 +163,11 @@ def release_info(summary: dict, payload: dict, status: str, reason: str) -> dict
     bt = payload.get("backtest") or {}
     return {
         "status": status, "reason": reason or None,
-        "data_cutoff": w.get("end"), "default_window_days": int(default) if default.isdigit() else default,
+        "data_cutoff": w.get("end"),
+        # when this site was assembled for publication; the digest takes its election phase from it
+        "published_at": published_at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        if published_at else None,
+        "default_window_days": int(default) if default.isdigit() else default,
         "windows": {k: v.get("state") for k, v in payload["windows"].items()},
         "generated_at": summary.get("generated_at"), "git_sha": sha,
         "backtest": bt.get("status"),
@@ -177,10 +181,11 @@ def assemble(run: Path, out: Path, now: datetime | None = None, cfg: dict | None
     """Validate the run and write the site. Returns release info; raises Invalid."""
     cfg = cfg or load_config()
     html, summary, payload = validate_run(run)
-    status, reason = calendar_status(now or datetime.now(ZoneInfo(cfg["timezone"])), cfg)
+    now = now or datetime.now(ZoneInfo(cfg["timezone"]))
+    status, reason = calendar_status(now, cfg)
     files = {"index.html": html, "404.html": NOT_FOUND, "privacy.html": signup.render_privacy(cfg),
              "_headers": HEADERS}
-    info = release_info(summary, payload, status, reason)
+    info = release_info(summary, payload, status, reason, published_at=now)
     files["release.json"] = json.dumps(info, ensure_ascii=False, indent=1)
     problems = [p for name, text in files.items() for p in scan(name, text, env)]
     problems += [f"{name}: {len(text.encode())} bytes is over the 25 MiB asset limit"

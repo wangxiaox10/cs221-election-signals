@@ -243,13 +243,14 @@ def build_reference(polls: list[Poll], round_: int = 1, before: date | None = No
     names = display_names(chosen, targets or field_names)
     out = {
         "_source": source,
+        "_round": round_,
         "_as_of": as_of.isoformat(),
         "_method": (f"round {round_}; fieldwork ending {window_days} days before {as_of}; best-matching "
                     f"hypothesis per poll; only polls with that same candidate line-up; {per_institute} poll per "
                     f"institute; weight 0.5^(age/{half_life_days}d)"
                     f" x sqrt(sample)"),
         "_polls": [{"id": p.id, "institute": p.institute, "end": p.end.isoformat(), "sample": round(p.sample),
-                    "hypothesis": p.hypothesis, "rolling": p.rolling, "link": p.link,
+                    "round": p.round, "hypothesis": p.hypothesis, "rolling": p.rolling, "link": p.link,
                     "weight": round(agg["weights"][p.id], 2),
                     "shares": {names[normalize(n)]: v for n, v in p.shares.items()}} for p in chosen],
         "_spread": {n: [round(lo, 2), round(hi, 2)] for n, (lo, hi) in agg["spread"].items()},
