@@ -645,6 +645,197 @@ MESSAGES: dict[str, dict[str, str]] = {
     "tr.table.result": _m("Résultat", "Result", "结果"),
     "tr.table.momentum": _m("Inertie", "Momentum", "惯性"),
     "tr.table.not_polled": _m("absent du sondage", "not in the poll", "未在民调中"),
+
+    # ------------------------------------------------------------------ methodology panels on the live tab (#12)
+    "meth.link": _m("Mode de calcul", "How it's calculated", "计算方法"),
+    "meth.h": _m("Comment les chiffres sont obtenus", "How the numbers are made", "数字是如何得出的"),
+    "meth.sub": _m("Les réglages indiqués sont ceux de cette publication.", "The settings shown are the ones this build used.",
+                   "所列设置即本次发布实际使用的设置。"),
+    "meth.att.h": _m("Part d'attention YouTube", "YouTube attention share", "YouTube 关注度份额"),
+    "meth.att.inputs": _m(
+        "<b>Données.</b> Les vidéos publiées dans la période par les {ch} chaînes du panel ({v} vidéos sur un candidat), "
+        "via l'API YouTube Data : titre, description, mots-clés, vues, likes et nombre de commentaires. La portée "
+        "utilise <code>{reach}</code>.",
+        "<b>Inputs.</b> Videos published in the window by the {ch} channels of the panel ({v} videos about a "
+        "candidate), from the YouTube Data API: title, description, tags, views, likes and comment count. Reach uses "
+        "<code>{reach}</code>.",
+        "<b>输入。</b>面板中 {ch} 个频道在该时段发布的视频（{v} 个涉及候选人的视频），来自 YouTube Data API：标题、描述、"
+        "标签、观看数、点赞数和评论数。覆盖面使用 <code>{reach}</code>。"),
+    "meth.att.attribution": _m(
+        "<b>Attribution.</b> Un candidat compte quand le titre le nomme (poids {title} ; mots-clés : {tags}). Les noms "
+        "de parti ou de proches (par ex. « Bardella » pour Marine Le Pen, à moitié) ne comptent que dans le titre. La "
+        "description ({chars} premiers caractères, poids {desc}) ne compte que si le titre ne nomme personne, et ne "
+        "transmet alors que {share} de l'attention.",
+        "<b>Attribution.</b> A candidate counts when the title names them (weight {title}; tags: {tags}). Party or "
+        "proxy names (e.g. \"Bardella\" for Marine Le Pen, at half strength) only count in the title. The description "
+        "(first {chars} characters, weight {desc}) only counts when the title names nobody, and then passes on only "
+        "{share} of the attention.",
+        "<b>归属。</b>标题点名的候选人计入（权重 {title}；标签：{tags}）。政党或代理名称（如“Bardella”按一半强度计入 "
+        "Marine Le Pen）只在标题中计入。描述（前 {chars} 个字符，权重 {desc}）仅在标题未点名任何人时计入，且只传递 {share} "
+        "的关注度。"),
+    "meth.att.multi": _m(
+        "<b>Vidéos sur plusieurs candidats.</b> L'attention d'une vidéo est partagée entre les candidats nommés selon "
+        "le poids de chaque correspondance ; une vidéo ne distribue jamais plus que sa correspondance la plus forte.",
+        "<b>Videos about several candidates.</b> A video's attention is split between the candidates it names in "
+        "proportion to each match's weight; a video never gives away more than its strongest match.",
+        "<b>涉及多位候选人的视频。</b>视频的关注度按各匹配的权重在所点名的候选人之间分配；一个视频分出的总量不超过其最强匹配。"),
+    "meth.att.weight": _m(
+        "<b>Poids d'une vidéo.</b> Portée = (vues projetées à maturité : vues ÷ (1 − e<sup>−âge/{tau} j</sup>))"
+        "<sup>{k}</sup> ; × surperformance par rapport à la médiane de la chaîne (bornée à {oclip}, puissance {beta}) ; "
+        "× qualité d'engagement ((likes + 2 × commentaires) ÷ vues, par rapport à la médiane de la chaîne, bornée à "
+        "{eclip}, puissance {gamma}) ; × fraîcheur 0,5<sup>âge/{half} j</sup> ; × poids de chaîne (nombre de vidéos de "
+        "la chaîne)<sup>−{damp}</sup>, pour qu'une chaîne très prolifique ne domine pas.",
+        "<b>Weight of a video.</b> Reach = (views projected to maturity: views ÷ (1 − e<sup>−age/{tau} d</sup>))"
+        "<sup>{k}</sup>; × over-performance against the channel's median (clipped to {oclip}, power {beta}); × "
+        "engagement quality ((likes + 2 × comments) ÷ views, against the channel's median, clipped to {eclip}, power "
+        "{gamma}); × recency 0.5<sup>age/{half} d</sup>; × channel weight (videos from the channel)<sup>−{damp}</sup>, "
+        "so a very prolific channel doesn't dominate.",
+        "<b>单个视频的权重。</b>覆盖面 =（推算到成熟期的观看数：观看数 ÷ (1 − e<sup>−天数/{tau}</sup>)）<sup>{k}</sup>；"
+        "× 相对频道中位数的超额表现（截断于 {oclip}，幂 {beta}）；× 互动质量（(点赞 + 2 × 评论) ÷ 观看数，相对频道中位数，"
+        "截断于 {eclip}，幂 {gamma}）；× 时效 0.5<sup>天数/{half}</sup>；× 频道权重（该频道视频数）<sup>−{damp}</sup>，"
+        "避免高产频道占主导。"),
+    "meth.att.dedup": _m("<b>Doublons.</b> Un même titre republié à {days} jours d'écart ou moins ne compte qu'une fois "
+                         "(la copie la plus vue est gardée).",
+                         "<b>Duplicates.</b> The same title re-uploaded within {days} days counts once (the copy with the "
+                         "most reach is kept).",
+                         "<b>重复。</b>{days} 天内重复上传的同一标题只计一次（保留覆盖面最大的那份）。"),
+    "meth.att.share": _m(
+        "<b>Des scores aux parts.</b> Score d'un candidat = somme sur les vidéos de (part attribuée × poids). Part = "
+        "score ÷ somme des scores de tous les candidats de la période : le dénominateur est l'attention attribuée aux "
+        "candidats suivis, pas toute l'actualité. Intervalle à 90 % : {boot} rééchantillonnages des vidéos.",
+        "<b>From scores to shares.</b> A candidate's score = the sum over videos of (attributed share × weight). Share "
+        "= score ÷ the sum of every candidate's score in the window: the denominator is the attention attributed to "
+        "tracked candidates, not all news. 90% interval: {boot} bootstrap resamples of the videos.",
+        "<b>从评分到份额。</b>候选人评分 = 各视频（归属份额 × 权重）之和。份额 = 评分 ÷ 该时段所有候选人评分之和：分母是"
+        "归属于所跟踪候选人的关注度，而非全部新闻。90% 区间：对视频做 {boot} 次自助重抽样。"),
+    "meth.att.limits": _m(
+        "<b>Limites.</b> L'attention n'est pas du soutien (une polémique attire aussi des vues), elle suit l'actualité, "
+        "et le choix des chaînes du panel pèse sur le résultat.",
+        "<b>Limits.</b> Attention isn't support (controversy draws views too), it follows the news cycle, and the "
+        "choice of channels in the panel shapes the result.",
+        "<b>局限。</b>关注度不等于支持（争议同样带来观看），它随新闻周期波动，而面板频道的选择也会影响结果。"),
+    "meth.st.h": _m("Soutien ou critique dans les commentaires", "Support or criticism in comments", "评论中的支持与批评"),
+    "meth.st.inputs": _m(
+        "<b>Données.</b> Les commentaires de premier niveau des vidéos qui nomment un candidat (API YouTube Data), "
+        "classés par pertinence, avec un nombre de pages limité par vidéo (3 pages de 100 par défaut).",
+        "<b>Inputs.</b> Top-level comments of the videos that name a candidate (YouTube Data API), ordered by "
+        "relevance, with a capped number of pages per video (3 pages of 100 by default).",
+        "<b>输入。</b>点名候选人的视频下的一级评论（YouTube Data API），按相关性排序，每个视频的页数有上限（默认 3 页，每页 "
+        "100 条）。"),
+    "meth.st.target": _m(
+        "<b>Cible.</b> Les candidats que le commentaire nomme ; s'il n'en nomme aucun, le candidat principal de la "
+        "vidéo, seulement s'il domine clairement son attribution (au moins la moitié). Sous un débat partagé, un "
+        "commentaire qui ne nomme personne est ignoré. Un commentaire qui nomme plusieurs candidats est classé "
+        "séparément pour chacun.",
+        "<b>Target.</b> The candidates the comment names; if it names none, the video's main candidate, only when "
+        "that candidate clearly leads its attribution (at least half). Under an evenly split debate, a comment naming "
+        "nobody is skipped. A comment naming several candidates is classified separately for each one.",
+        "<b>对象。</b>评论点名的候选人；若未点名，则取视频的主要候选人，但仅当其明显主导该视频的归属（至少一半）。在势均力敌"
+        "的辩论视频下，未点名任何人的评论被跳过。点名多位候选人的评论会针对每位分别分类。"),
+    "meth.st.nli": _m(
+        "<b>Classifieur : NLI sémantique.</b> Un modèle multilingue d'inférence (mDeBERTa-v3, XNLI) compare trois "
+        "hypothèses : « ce commentaire soutient / critique / ne prend pas position sur X ». Si l'écart entre "
+        "les deux meilleures est inférieur à 0,15, le commentaire est classé neutre.",
+        "<b>Classifier: semantic NLI.</b> A multilingual inference model (mDeBERTa-v3, XNLI) compares three "
+        "hypotheses: \"this comment supports / criticises / takes no position on X\". If the top two are "
+        "less than 0.15 apart, the comment counts as neutral.",
+        "<b>分类器：语义 NLI。</b>多语言推理模型（mDeBERTa-v3，XNLI）比较三个假设：“该评论支持 / 批评 / 未对 X 表态”。"
+        "若前两名得分相差不足 0.15，则视为中立。"),
+    "meth.st.lexicon": _m(
+        "<b>Classifieur : lexique.</b> Des mots-indices en français, avec gestion de la négation, hors ligne. C'est un "
+        "plancher faible : le classifieur sémantique (NLI) est plus fiable quand il est disponible.",
+        "<b>Classifier: lexicon.</b> French cue words with negation handling, offline. It's a weak floor: the "
+        "semantic (NLI) classifier is more reliable when it's available.",
+        "<b>分类器：词典。</b>离线的法语提示词，处理否定。这只是较弱的下限：可用时语义（NLI）分类器更可靠。"),
+    "meth.st.dedup": _m(
+        "<b>Un avis par personne.</b> Chaque commentateur compte une fois par candidat : la majorité de ses "
+        "commentaires, égalité → neutre. Cent commentaires d'une même personne pèsent comme un seul.",
+        "<b>One view per person.</b> Each commenter counts once per candidate: the majority of their comments, a tie "
+        "→ neutral. A hundred comments from one person weigh as much as one.",
+        "<b>每人一个观点。</b>每位评论者对每位候选人只计一次：取其多数评论的立场，平局 → 中立。同一人的一百条评论只算一条。"),
+    "meth.st.denominator": _m(
+        "<b>Dénominateur.</b> Part de soutien = commentateurs favorables ÷ (favorables + opposés) ; les neutres ou "
+        "ambigus sont affichés mais exclus de la part. Intervalle de Wilson à 95 %. Un candidat avec moins de {min} "
+        "commentateurs ayant pris position est listé mais pas classé.",
+        "<b>Denominator.</b> Support share = supportive commenters ÷ (supportive + opposed); neutral or unclear "
+        "commenters are shown but left out of the share. 95% Wilson interval. A candidate with fewer than {min} "
+        "commenters who took a side is listed but not ranked.",
+        "<b>分母。</b>支持份额 = 支持的评论者 ÷（支持 + 反对）；中立或含糊者会显示但不计入份额。95% Wilson 区间。表态评论者少"
+        "于 {min} 位的候选人会列出但不参与排名。"),
+    "meth.st.not_yet": _m(
+        "<b>Pas encore fait.</b> Les déclarations explicites de vote (« je vote X ») ne sont pas séparées de "
+        "l'approbation générale, et aucune vérification sur un échantillon annoté à la main n'est encore publiée "
+        "(<code>stance.py evaluate</code>).",
+        "<b>Not done yet.</b> Explicit voting statements (\"I'm voting for X\") aren't separated from general "
+        "approval, and no check against a hand-labelled sample has been published yet (<code>stance.py evaluate</code>).",
+        "<b>尚未完成。</b>明确的投票表态（“我投 X”）尚未与一般性认可区分，也尚未发布基于人工标注样本的核验"
+        "（<code>stance.py evaluate</code>）。"),
+    "meth.st.limits": _m(
+        "<b>Limites.</b> Les commentateurs YouTube ne sont pas un échantillon d'électeurs ; robots, raids et ironie "
+        "sont fréquents, et la modération varie selon les chaînes.",
+        "<b>Limits.</b> YouTube commenters aren't a sample of voters; bots, brigading and sarcasm are common, and "
+        "moderation varies between channels.",
+        "<b>局限。</b>YouTube 评论者并非选民样本；机器人、刷评和反讽很常见，各频道的审核标准也不同。"),
+    "meth.st.unavailable": _m("Les commentaires n'ont pas été analysés pour cette période.",
+                              "Comments weren't analysed for this window.", "该时段未分析评论。"),
+    "meth.est.h": _m("Score YouTube exploratoire", "Exploratory YouTube score", "YouTube 探索性评分"),
+    "meth.est.formula": _m(
+        "<b>Formule.</b> estimation ∝ attention<sup>α</sup> × (soutien ramené vers la moyenne ÷ soutien moyen)"
+        "<sup>β</sup>, puis normalisée à 100 % sur les candidats du sondage.",
+        "<b>Formula.</b> estimate ∝ attention<sup>α</sup> × (support shrunk towards the mean ÷ mean support)"
+        "<sup>β</sup>, then normalised to 100% over the poll's candidates.",
+        "<b>公式。</b>估计 ∝ 关注度<sup>α</sup> × （向均值收缩的支持度 ÷ 平均支持度）<sup>β</sup>，再在民调候选人上归一化为 "
+        "100%。"),
+    "meth.est.inputs": _m(
+        "<b>Données.</b> La part d'attention ci-dessus et le soutien parmi les commentateurs uniques, ramené vers le "
+        "soutien moyen avec {prior} pseudo-commentateurs : un petit échantillon bouge à peine l'estimation.",
+        "<b>Inputs.</b> The attention share above and support among unique commenters, shrunk towards mean support "
+        "with {prior} pseudo-commenters: a small sample barely moves the estimate.",
+        "<b>输入。</b>上方的关注度份额，以及唯一评论者中的支持度（以 {prior} 位伪评论者向平均支持度收缩）：小样本几乎不会改变"
+        "估计。"),
+    "meth.est.calibrated": _m(
+        "<b>Calibrage.</b> α et β sont choisis sur une grille pour minimiser l'erreur moyenne face à la moyenne des "
+        "sondages ({n} candidats sondés avec des vidéos) : ici α = {alpha}, β = {beta}.",
+        "<b>Calibration.</b> α and β are picked on a grid to minimise the mean error against the poll average ({n} "
+        "polled candidates with videos): here α = {alpha}, β = {beta}.",
+        "<b>校准。</b>α 和 β 在网格上选取，使其与民调平均的平均误差最小（{n} 位有视频的受访候选人）：此处 α = {alpha}，"
+        "β = {beta}。"),
+    "meth.est.uncalibrated": _m(
+        "<b>Calibrage.</b> Il faut au moins 4 candidats sondés ayant des vidéos pour ajuster α et β ; sinon α = β = 1, "
+        "estimation non calibrée.",
+        "<b>Calibration.</b> Fitting α and β needs at least 4 polled candidates with videos; otherwise α = β = 1, an "
+        "uncalibrated estimate.",
+        "<b>校准。</b>拟合 α 和 β 至少需要 4 位有视频的受访候选人；否则 α = β = 1，为未校准估计。"),
+    "meth.est.field": _m(
+        "<b>Candidats sans données YouTube.</b> Tout candidat sondé garde sa ligne : sans vidéo, son score vaut 0 et "
+        "il est signalé, et aucun verdict n'est donné ; sans commentaires analysés, il reçoit le soutien moyen (pas "
+        "d'ajustement).{missing}",
+        "<b>Candidates without YouTube data.</b> Every polled candidate keeps a row: without videos, their score is 0, "
+        "they're flagged and no verdict is given; without analysed comments, they get the mean support (no "
+        "adjustment).{missing}",
+        "<b>没有 YouTube 数据的候选人。</b>每位受访候选人都保留一行：没有视频则评分为 0 并标注，且不给出结论；没有已分析评论"
+        "则取平均支持度（不作调整）。{missing}"),
+    "meth.est.missing": _m(" Ici : {names}.", " Here: {names}.", "此处：{names}。"),
+    "meth.est.interval": _m(
+        "<b>Incertitude.</b> Intervalle à 90 % issu de 2 000 tirages : attention selon son intervalle bootstrap, "
+        "soutien selon sa loi bêta a posteriori.",
+        "<b>Uncertainty.</b> 90% interval from 2,000 draws: attention from its bootstrap interval, support from its "
+        "Beta posterior.",
+        "<b>不确定性。</b>90% 区间来自 2,000 次抽样：关注度按其自助区间，支持度按其 Beta 后验分布。"),
+    "meth.est.validation": _m(
+        "<b>Validation.</b> L'erreur « laisser-un-de-côté » sur le même sondage n'est qu'un diagnostic, pas un test de "
+        "prévision. Le test de prévision est le rejeu de 2022 (onglet Rétrospectives). Expérimental : ce n'est pas une "
+        "prévision.",
+        "<b>Validation.</b> The leave-one-out error on the same poll is only a diagnostic, not a forecast test. The "
+        "forecast test is the 2022 replay (Historical tab). Experimental: this is not a forecast.",
+        "<b>验证。</b>同一民调上的留一误差只是诊断，并非预测检验。预测检验见 2022 年重放（回测标签页）。实验性：这不是预测。"),
+    "meth.est.unavailable_when": _m(
+        "<b>Indisponible quand</b> aucun candidat n'a d'attention YouTube dans la période.",
+        "<b>Unavailable when</b> no candidate has YouTube attention in the window.",
+        "<b>不可用的情况：</b>该时段没有任何候选人获得 YouTube 关注。"),
+    "meth.est.unavailable": _m("Pas de score exploratoire pour cette période (pas de sondage ou pas d'attention).",
+                               "No exploratory score for this window (no poll or no attention).",
+                               "该时段没有探索性评分（没有民调或没有关注度）。"),
 }
 
 DATA_PHRASES = [k for k in MESSAGES if k.startswith("data.")]

@@ -60,6 +60,34 @@ The tab is built to take more elections later: the 2024 European and legislative
 
 **Tests.** `python test_lookback_backtest.py` covers the report, window boundaries, missing data and window switching. The navigation check drives the page in jsdom when Node and `jsdom` are installed (`npm install jsdom`), and is skipped otherwise.
 
+## Methodology panels on the live tab (#12)
+
+A **How the numbers are made** card at the bottom of the live tab explains each figure in three sections. The attention, comment-stance and exploratory-score cards each have a **How it's calculated** button that opens and scrolls to their section; the URL and the selected tab don't change.
+
+- **YouTube attention share:**
+  - inputs and the reach field;
+  - how a video is attributed to candidates, including the title-versus-description rule, proxy names, and how a video about several candidates is split;
+  - each factor of a video's weight;
+  - duplicates;
+  - the denominator (attention attributed to tracked candidates, not all news);
+  - the bootstrap interval and the method's limits.
+- **Support or criticism in comments:**
+  - which comments are fetched and how each is targeted;
+  - the classifier actually used (lexicon or NLI, with the NLI model, hypotheses and neutral margin);
+  - one view per commenter per candidate;
+  - the support-share denominator, with neutral and unclear comments left out;
+  - the Wilson interval and the minimum sample for a rank;
+  - what isn't done yet (explicit vote intent, a hand-labelled accuracy check) and the limits of generalising from commenters.
+- **Exploratory YouTube score:**
+  - the formula and the shrinkage of support;
+  - how α and β are calibrated on polls, or why they aren't;
+  - candidates without YouTube data;
+  - the 90% interval;
+  - why the leave-one-out error isn't a forecast test (the 2022 replay is);
+  - when the score is unavailable.
+
+The numbers in the panels (half-life, reach exponent, clipping bounds, channel damping, description length, duplicate window, bootstrap count, classifier, minimum sample, pseudo-commenters, fitted α and β) come from the build's own settings in each window's `meta`, so they can't drift from the code. `python test_methodology.py` checks this in jsdom for every window and language, along with the opening buttons and the "unavailable" states.
+
 ## Languages: English, Français, 简体中文 (#38)
 
 The dashboard opens in **English**. The switch at the top right changes every part of both tabs to French or Simplified Chinese: navigation, charts and tooltips, table headings, dates and numbers (`12.3%` / `12,3 %`, `Apr 8, 2022` / `8 avr. 2022` / `2022年4月8日`), coverage and missing-data states, methodology and caveats. Candidate names, channel names, source links and original video titles stay as they are.
