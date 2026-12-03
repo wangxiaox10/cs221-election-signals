@@ -119,7 +119,7 @@ python digest.py --summary runs/latest/summary.json --release site/public/releas
 **What an edition contains**
 - the data window and a link to the dashboard in the reader's language;
 - an "experimental estimate" label;
-- the attention ranking with its 90 % intervals;
+- the ranking with its 90 % intervals: attention, or unique commenters when the dashboard is built from the stored weekly totals (#34), as the summary's `ranking_metric` says;
 - the comment-support rank, when stance ran;
 - polls that are new since the last edition;
 - coverage notes: incomplete channels, candidates without videos, partial or uncollected windows, skipped steps.
@@ -128,7 +128,17 @@ python digest.py --summary runs/latest/summary.json --release site/public/releas
 
 **Where the previous edition comes from.** The workflow publishes `edition.json` (aggregates only) at `/digest/edition.json` next to the dashboard. Next week's edition reads it from there. If it's missing or unreadable, the edition is labelled the first one.
 
-**Between the rounds**, first-round material is labelled historical. Run-off polls are used only when they're marked `round: 2`.
+**Election phase and poll rounds:**
+- The phase comes from the edition's **publication time** (`published_at` in `release.json`, Paris time), not from the data cutoff. A digest published after the first round reads it as held, even if its data ends before the vote.
+- Each poll is listed under the heading of **its own round**: new first-round polls, new run-off polls, or historical once that round is held. Rounds are never mixed under one heading.
+- A poll counts as a run-off only when its source says `round: 2`. `polls.py` now writes each poll's round. A poll with no stated round goes under its own heading.
+
+**Summary contract:** the digest reads any `summary.json` that states:
+- `ranking_metric`: `attention` (the default) or `commenters`;
+- `ranking_window`: the `start` and `end` the ranking covers;
+- `ranking`: rows with `ci90`.
+
+Changes are only shown against a previous edition with the same metric. Without `poll_reference` there's no polls section. Every edition says its figures are calculated by the project and are not from YouTube.
 
 **When no edition is built.** No digest is produced when the run failed, or when `publish.py` returned paused, archived or invalid. Exit codes follow `publish.py`: 0 written, 1 invalid or leak, 3 paused, 4 archived.
 
