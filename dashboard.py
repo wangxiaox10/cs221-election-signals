@@ -313,7 +313,10 @@ function renderTrendCards(app, card){
   const rateTile = (id, k, v, n) => `<div class="tile" id="${id}"><div class="k">${k}</div><div class="v">${rate(v)}</div><div class="n">${n}</div></div>`;
   cv.appendChild($(`<div class="tiles">${rateTile('hit-rule', t('tr.calls.ours'), sm.rule, t('tr.calls.checked', {n: sm.scored || 0}))}${rateTile('hit-stable', t('tr.calls.stable'), sm.stable, t('tr.calls.same'))}${rateTile('hit-momentum', t('tr.calls.momentum'), sm.momentum, t('tr.calls.same'))}</div>`));
   if (!L.length) cv.appendChild($(`<div class="banner" id="calls-none">${t('tr.calls.none')}</div>`));
-  if (last && last.status === 'pending') cv.appendChild($(`<div class="banner" id="calls-pending">${t('tr.calls.pending', {at: esc(dt(last.made_at)), a: dayShort(last.based_on[0]), b: dayShort(last.based_on[1])})} ${last.rows.filter(r => r.call !== 'insufficient').map(r => `${esc(short(r.candidate))} ${ARROW[r.call]}`).join(' · ')}</div>`));
+  const callList = (s) => s.rows.filter(r => r.call !== 'insufficient').map(r => `${esc(short(r.candidate))} ${ARROW[r.call]}`).join(' · ');
+  // calls count from the day they first appeared on the public page, not from when they were generated
+  if (last && last.status === 'unpublished') cv.appendChild($(`<div class="banner" id="calls-unpublished">${t('tr.calls.unpublished', {made: esc(dt(last.made_at)), a: dayShort(last.based_on[0]), b: dayShort(last.based_on[1])})} ${callList(last)}</div>`));
+  if (last && last.status === 'pending') cv.appendChild($(`<div class="banner" id="calls-pending">${t('tr.calls.pending', {at: esc(dt(last.published_at)), made: esc(dt(last.made_at)), a: dayShort(last.based_on[0]), b: dayShort(last.based_on[1])})} ${callList(last)}</div>`));
   if (lastScored) cv.appendChild(callsTable(lastScored, 'calls-table'));
   // 4. retrospective (after the fact), clearly apart
   const RS = T.retrospective || {}, rsm = RS.summary || {}, rsets = (RS.sets || []).filter(s => s.status === 'scored');
@@ -332,7 +335,7 @@ function callsTable(s, id){
   const P = s.poll || {}, Q = s.previous_poll || {};
   const res = (r) => !r.scored ? `<span class="sub">${t('tr.table.unchecked')}</span>` : r.hit ? '<b style="color:var(--s2)">✓</b>' : '<b style="color:var(--s7)">✗</b>';
   const rows = s.rows.filter(r => r.call !== 'insufficient' || r.poll_move);
-  return $(`<div class="scroll" id="${id}"><p class="sub">${t('tr.table.head', {at: esc(dt(s.made_at)), a: dayShort(s.based_on[0]), b: dayShort(s.based_on[1]), firm: esc(P.institute || ''), start: day(P.start), end: day(P.end), hyp: P.hypothesis ? ` (${esc(P.hypothesis)})` : '', prev: day(Q.start)})}${P.link ? ` · <a href="${esc(P.link)}" rel="noopener">${t('tr.table.notice')}</a>` : ''}</p>
+  return $(`<div class="scroll" id="${id}"><p class="sub">${t('tr.table.head', {at: esc(dt(s.published_at || s.made_at)), made: esc(dt(s.made_at)), a: dayShort(s.based_on[0]), b: dayShort(s.based_on[1]), firm: esc(P.institute || ''), start: day(P.start), end: day(P.end), hyp: P.hypothesis ? ` (${esc(P.hypothesis)})` : '', prev: day(Q.start)})}${P.link ? ` · <a href="${esc(P.link)}" rel="noopener">${t('tr.table.notice')}</a>` : ''}</p>
   <table><thead><tr><th>${t('col.candidate')}</th><th>${t('tr.table.call')}</th><th class="num">${t('tr.table.poll')}</th><th>${t('tr.table.move')}</th><th>${t('tr.table.result')}</th><th>${t('tr.table.momentum')}</th></tr></thead><tbody>${rows.map(r => `<tr>
     <td>${esc(r.candidate)}</td><td style="color:${CALL_COL[r.call]}">${ARROW[r.call]} ${callLabel(r.call)}</td>
     <td class="num">${r.poll_move ? `${fmt(r.poll_before,0)} → ${pct(r.poll_now,0)} (${spts(r.poll_delta)})` : '—'}</td>

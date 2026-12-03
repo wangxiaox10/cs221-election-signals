@@ -21,7 +21,8 @@ any value below starts a new rule version; calls already logged keep the version
 - **Never edited:** a logged call is never changed. The file only grows, except that each call is removed **4 weeks (28 days) after it was made**. The file lives in the same short-lived workflow artifact as the weekly totals, never in git (README, "Data retention"). So the live track record covers the calls of the last four weeks.
 
 ## The check (poll side)
-- **Target poll:** the first first-round poll whose fieldwork **starts after the day of `made_at`** (strictly later date). A poll already in the field when the call was made is never used.
+- **Public from:** a call is public only once a Dashboard deploy that shows it has **succeeded**. The workflow then records that time in `history/publications.jsonl` (`published_at`, first publication wins). `made_at`, the time the collection job generated the call, is kept as well. Until it's published, a call is shown as going live with the current update and is never scored, so a failed or delayed deploy can't credit it against a poll that began before anyone could see it.
+- **Target poll:** the first first-round poll whose fieldwork **starts after the day of `published_at`** (a strictly later date, Paris time). A poll already in the field when the call went public is never used. The retrospective check, which was never published, dates its calls at the end of their week (Monday 00:00 Paris) instead.
 - **Comparison:** that poll against the **same polling firm's** previous poll with the **same candidate line-up**, so firm house effects and line-up changes don't count as moves. If that firm has no earlier comparable poll, the next qualifying poll is tried. Without any, the call stays pending.
 - **Poll move:**
   - **up** if Δ ≥ +1.0 point;

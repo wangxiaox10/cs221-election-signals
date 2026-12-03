@@ -31,7 +31,7 @@ function snap(tag) {
               none: !!d.querySelector("#app #calls-none"), hitRule: text("#app #hit-rule .v"), hitStable: text("#app #hit-stable .v"),
               hitMomentum: text("#app #hit-momentum .v"), retro: !!d.querySelector("#app #retro"), how: !!d.querySelector("#app #trend-how"),
               currentWeek: text("#app #current-week .v"), lead: text("#app #lead .v"),
-              disclosure: text("#app #not-from-youtube"), partial: text("#app #window-partial"),
+              disclosure: text("#app #not-from-youtube"), unpublished: !!d.querySelector("#app #calls-unpublished"), partial: text("#app #window-partial"),
               stale: text("#app #movers-stale"), sparkGaps: text("#app #spark-gaps") },
     hist: { rows: d.querySelectorAll("#hist #hist-table tbody tr").length, missing: !!d.querySelector("#hist #hist-missing"),
             maeAttention: text("#hist #mae-attention .v"), maeStance: text("#hist #mae-attention_stance .v"),

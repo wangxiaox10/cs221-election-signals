@@ -66,6 +66,16 @@ jobs:
           else
             echo "no stance history artifact: starting a new history"
           fi
+          # first-publication times recorded by Dashboard deploys since the last collection
+          pub_run=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=call-publications&per_page=100" |
+            jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+              and (.workflow_run.head_repository_id | tostring) == $repo)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$pub_run" ]; then
+            gh run download "$pub_run" --repo "$GITHUB_REPOSITORY" --name call-publications --dir "$RUNNER_TEMP/pub" || true
+          fi
+          python trends.py publications --merge "$RUNNER_TEMP/pub/publications.jsonl"
 
       - name: Collect this week (and any finished week not yet frozen)
         env:
@@ -88,5 +98,6 @@ jobs:
           path: |
             history/stance_weekly.jsonl
             history/predictions.jsonl
+            history/publications.jsonl
           retention-days: 2
           if-no-files-found: error

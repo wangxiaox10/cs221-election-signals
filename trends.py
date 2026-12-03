@@ -4,12 +4,19 @@ trends.py — the dashboard's stance trends, direction calls and track record, f
 Everything here is computed from stored files, with no API calls:
   * history/stance_weekly.jsonl   weekly per-candidate stance totals (trend_history.py, #32)
   * history/predictions.jsonl     direction calls, appended when a week has just been frozen
+  * history/publications.jsonl    when each set of calls first reached the public dashboard
   * polls_2027.csv                published first-round polls (in the repository)
 
 The two history/ files are never committed: the "Stance trends" workflow restores them from its
 previous run's artifact and saves them again, and the Dashboard workflow downloads the same artifact
 (README, "Data retention"). Like the weekly totals, each call is removed 4 weeks (trend_history.KEEP_DAYS)
 after it was made, so the live track record covers the last four weeks of calls.
+
+A call's `made_at` is when the collection job generated it. A call only counts as public once a
+Dashboard deploy that showed it succeeded: the workflow then records that time in publications.jsonl
+(first publication wins), and only polls whose fieldwork starts after that day can score the call.
+A call not yet recorded as published is shown as going live with the current update and never scored,
+so a failed or delayed deploy can't credit a call against a poll that began before anyone saw it.
 
 Only complete weeks (collected after they ended, verified gap-free) feed the ranking and the calls.
 Incomplete weeks (collection gaps), dates_only and partial ones never do, and a call always compares
@@ -35,6 +42,7 @@ from datetime import date, datetime, timedelta, timezone
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HISTORY = os.path.join(ROOT, "history", "stance_weekly.jsonl")
 PREDICTIONS = os.path.join(ROOT, "history", "predictions.jsonl")
+PUBLICATIONS = os.path.join(ROOT, "history", "publications.jsonl")
 POLLS_CSV = os.path.join(ROOT, "polls_2027.csv")
 
 RULE = {"version": "trend-rule-v1", "tau_youtube": 0.03, "min_expressed": 20, "tau_poll": 1.0}
@@ -156,6 +164,52 @@ def read_jsonl(path: str) -> list[dict]:
         return [json.loads(x) for x in f if x.strip()]
 
 
+def call_key(p: dict) -> str:
+    """One set of calls: the week it's about, the rule version, roster and classifier."""
+    return f'{p["based_on"][1]}|{p["rule"]}|{p["roster"]}|{p["backend"]}'
+
+
+def read_publications(*paths: str) -> dict[str, datetime]:
+    """{call set key: first successful publication time} from one or more publications files."""
+    import trend_history as th
+    out: dict[str, datetime] = {}
+    for path in paths:
+        for r in read_jsonl(path):
+            t = th.parse_ts(r.get("published_at"))
+            if t is not None and (r["key"] not in out or t < out[r["key"]]):
+                out[r["key"]] = t
+    return out
+
+
+def write_publications(path: str, pubs: dict[str, datetime]) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".publications.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+        for k, t in sorted(pubs.items(), key=lambda kv: (kv[1], kv[0])):
+            f.write(json.dumps({"key": k, "published_at": _z(t)}, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
+
+
+def publications(path: str = PUBLICATIONS, log: str = PREDICTIONS, merge: tuple = (),
+                 record_at: datetime | None = None) -> dict:
+    """Merge other publications files into `path` (earliest time wins) and, with `record_at` (the
+    time a deploy succeeded), record that time for every logged call set not yet published. Records
+    whose call set has left the 4-week log are dropped."""
+    pubs = read_publications(path, *merge)
+    live = {call_key(p) for p in read_jsonl(log)}
+    recorded = []
+    if record_at is not None:
+        for k in sorted(live - set(pubs)):
+            pubs[k] = record_at
+            recorded.append(k)
+    dropped = [k for k in pubs if k not in live]
+    for k in dropped:
+        del pubs[k]
+    if pubs or os.path.isfile(path):
+        write_publications(path, pubs)
+    return {"recorded": recorded, "dropped": len(dropped), "known": len(pubs)}
+
+
 def prune_log(log: str, now: datetime) -> int:
     """Remove calls made trend_history.KEEP_DAYS (4 weeks) or more before `now`, keeping every other
     line byte for byte. Returns the number removed."""
@@ -183,6 +237,9 @@ def predict(history: str = HISTORY, log: str = PREDICTIONS, roster: str = "2027"
     import trend_history as th
     now = now or datetime.now(timezone.utc)
     expired = prune_log(log, now)
+    pubs = os.path.join(os.path.dirname(os.path.abspath(log)), "publications.jsonl")
+    if expired and os.path.isfile(pubs):
+        publications(pubs, log)                     # their publication records go with them
     last_week = th.week_start(th.week_start(now) - timedelta(hours=12)).date().isoformat()
     S = series(th.read_history(history), roster, backend)
     if last_week not in S["complete"]:
@@ -227,9 +284,11 @@ def _comparable(polls: list, poll, before: date) -> object | None:
     return max(same, key=lambda p: (p.start, p.end, p.id), default=None)
 
 
-def poll_target(polls: list, made_at: datetime) -> tuple | None:
-    """(next poll, its comparable previous poll) for calls made at `made_at`, per TREND_RULE.md."""
-    day = made_at.astimezone(timezone.utc).date()
+def poll_target(polls: list, public_at: datetime) -> tuple | None:
+    """(next poll, its comparable previous poll) for calls public since `public_at`, per TREND_RULE.md:
+    the first poll whose fieldwork starts after that day (Paris time)."""
+    import trend_history as th
+    day = public_at.astimezone(th.PARIS).date()
     for p in polls:                                       # sorted by fieldwork start
         if p.start > day:
             prev = _comparable(polls, p, p.start)
@@ -238,10 +297,11 @@ def poll_target(polls: list, made_at: datetime) -> tuple | None:
     return None
 
 
-def score(call_rows: list[dict], made_at: datetime, polls: list, rule: dict = RULE) -> dict:
-    """Score one set of calls against the poll that follows it. Returns {"status": "pending"} until
-    a qualifying poll exists."""
-    t = poll_target(polls, made_at)
+def score(call_rows: list[dict], made_at: datetime, polls: list, rule: dict = RULE,
+          public_at: datetime | None = None) -> dict:
+    """Score one set of calls against the first poll that starts after the calls were public
+    (`public_at`, default `made_at`). Returns {"status": "pending"} until a qualifying poll exists."""
+    t = poll_target(polls, public_at or made_at)
     if t is None:
         return {"status": "pending", "made_at": _z(made_at), "rows": [
             {"candidate": r["candidate"], "call": r["call"], "delta": r.get("delta")} for r in call_rows]}
@@ -286,17 +346,26 @@ def tally(scored_sets: list[dict]) -> dict:
             "pending": sum(1 for s in scored_sets if s["status"] == "pending")}
 
 
-def track_record(log_lines: list[dict], polls: list, roster: str = "2027", backend: str = "lexicon") -> dict:
-    """Live record: every logged call set, scored against the poll that followed it."""
+def track_record(log_lines: list[dict], polls: list, roster: str = "2027", backend: str = "lexicon",
+                 published: dict[str, datetime] | None = None) -> dict:
+    """Live record: every logged call set, scored against the first poll that starts after the set
+    was first published. A set with no recorded publication is "unpublished" and never scored."""
+    published = published or {}
     sets = defaultdict(list)
     for p in log_lines:
         if p["roster"] == roster and p["backend"] == backend:
             sets[(p["made_at"], tuple(p["based_on"]), p["rule"])].append(p)
     out = []
     for (made_at, based_on, rule_v), rows in sorted(sets.items()):
-        s = score(rows, datetime.fromisoformat(made_at.replace("Z", "+00:00")), polls)
-        out.append({**s, "based_on": list(based_on), "rule": rule_v})
-    return {"sets": out, "summary": tally(out)}
+        made = datetime.fromisoformat(made_at.replace("Z", "+00:00"))
+        pub = published.get(call_key(rows[0]))
+        if pub is None:
+            s = {"status": "unpublished", "made_at": _z(made), "rows": [
+                {"candidate": r["candidate"], "call": r["call"], "delta": r.get("delta")} for r in rows]}
+        else:
+            s = score(rows, made, polls, public_at=pub)
+        out.append({**s, "published_at": _z(pub) if pub else None, "based_on": list(based_on), "rule": rule_v})
+    return {"sets": out, "summary": {**tally(out), "unpublished": sum(1 for s in out if s["status"] == "unpublished")}}
 
 
 def retrospective(S: dict, polls: list) -> dict:
@@ -314,7 +383,7 @@ def retrospective(S: dict, polls: list) -> dict:
 # --------------------------------------------------------------------------- dashboard payload
 
 def payload(history: str = HISTORY, log: str = PREDICTIONS, polls_csv: str = POLLS_CSV,
-            roster: str = "2027", backend: str = "lexicon") -> dict:
+            roster: str = "2027", backend: str = "lexicon", pubs: str | None = None) -> dict:
     import stance as st
     import trend_history as th
     S = series(th.read_history(history), roster, backend)
@@ -340,7 +409,9 @@ def payload(history: str = HISTORY, log: str = PREDICTIONS, polls_csv: str = POL
         "rankings": {w: ranking(S, k) for w, k in WINDOW_WEEKS.items()},
         "series": ser,
         "calls": C, "calls_note": calls_note,
-        "live": track_record(read_jsonl(log), polls, roster, backend),
+        "live": track_record(read_jsonl(log), polls, roster, backend,
+                             read_publications(pubs if pubs is not None else os.path.join(os.path.dirname(os.path.abspath(log)),
+                                                                                           "publications.jsonl"))),
         "retrospective": retrospective(S, polls),
         "polls_used": len(polls),
     }
@@ -356,9 +427,17 @@ def build(html_path: str, summary_path: str, history: str = HISTORY, log: str = 
     html = build_history_dashboard(P, load_report(backtest), now.strftime("%Y-%m-%d %H:%M UTC"))
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(html)
+    import trend_history as th
     main_w = P["rankings"]["30"]
+    span = main_w.get("span") or []
+    week_t = lambda w: datetime.combine(date.fromisoformat(w), datetime.min.time(), tzinfo=th.PARIS)
     summary = {
         "generated_at": now.isoformat(timespec="seconds"), "source": "history",
+        # the digest contract (digest.py): which metric the ranking is, and the dates it covers
+        "ranking_metric": "commenters",
+        "ranking_window": {"days": 30, "weeks": main_w["weeks"], "state": main_w["state"],
+                           "start": _z(week_t(span[0])) if span else None,
+                           "end": _z(th.week_end(week_t(span[-1]))) if span else None},
         "window_days": 30, "window_weeks": main_w["weeks"],
         "ranking": [{k: r[k] for k in ("rank", "candidate", "share", "ci90", "commenters")} for r in main_w["rows"]],
         "windows": {w: {"weeks": r["weeks"], "state": r["state"], "total": r["total"],
@@ -386,6 +465,12 @@ def main(argv=None) -> int:
     b.add_argument("--log", default=PREDICTIONS)
     b.add_argument("--polls-csv", default=POLLS_CSV)
     b.add_argument("--backtest", help="saved backtest report for the Historical tab")
+    u = sub.add_parser("publications", help="merge publication records; record a successful deploy")
+    u.add_argument("--publications", default=PUBLICATIONS)
+    u.add_argument("--log", default=PREDICTIONS)
+    u.add_argument("--merge", nargs="*", default=[], help="other publications.jsonl files (missing ones are ignored)")
+    u.add_argument("--record-at", help="ISO time a Dashboard deploy succeeded: every logged call set not yet "
+                                        "published is recorded as public from then")
     s = sub.add_parser("show", help="print this week's calls and the track record")
     s.add_argument("--history", default=HISTORY)
     s.add_argument("--log", default=PREDICTIONS)
@@ -398,6 +483,15 @@ def main(argv=None) -> int:
                "latest_week_not_complete": f"the week of {r.get('week')} has collection gaps: no call this week",
                "not_enough_weeks": f"the week of {r.get('week')} and the one before aren't both complete: no call"}[r["status"]]
               + f"; {r['expired']} call(s) older than 4 weeks removed", file=sys.stderr)
+        return 0
+    if args.cmd == "publications":
+        import trend_history as th
+        at = th.parse_ts(args.record_at) if args.record_at else None
+        if args.record_at and at is None:
+            ap.error("--record-at must be an ISO time with a time zone")
+        r = publications(args.publications, args.log, tuple(m for m in args.merge if os.path.isfile(m)), at)
+        print(f"{len(r['recorded'])} call set(s) recorded as published"
+              + (f" at {args.record_at}" if at else "") + f"; {r['known']} known, {r['dropped']} expired", file=sys.stderr)
         return 0
     if args.cmd == "dashboard":
         sm = build(args.html, args.summary, args.history, args.log, args.polls_csv, args.backtest)

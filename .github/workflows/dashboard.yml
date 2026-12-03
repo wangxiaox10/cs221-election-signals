@@ -130,6 +130,16 @@ jobs:
           else
             echo "no stance history artifact: the page shows its empty states"
           fi
+          # deploys since that collection may have published calls: their first-publication times
+          pub_run=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=call-publications&per_page=100" |
+            jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+              and (.workflow_run.head_repository_id | tostring) == $repo)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$pub_run" ]; then
+            gh run download "$pub_run" --repo "$GITHUB_REPOSITORY" --name call-publications --dir "$RUNNER_TEMP/pub" || true
+          fi
+          python trends.py publications --merge "$RUNNER_TEMP/pub/publications.jsonl"
 
       - name: Build the dashboard from the stored weekly totals (no API calls)
         # run.log stays on the runner: nothing from runs/ or history/ is uploaded except the site
@@ -167,7 +177,7 @@ jobs:
         with:
           name: digest-${{ steps.digest.outputs.edition_id }}-${{ github.run_number }}
           path: site/digest
-          retention-days: 90
+          retention-days: 2                # built from the weekly totals (README, "Data retention")
 
       - name: Keep the published files for rollback
         if: steps.publish.outputs.status == 'ready'
@@ -204,6 +214,20 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4.170.0"
           command: deploy --config wrangler.jsonc --env production
+
+      - name: Record when the calls on this page first went public
+        # TREND_RULE.md: a call is scored only against polls starting after the day it was first
+        # published. Only a successful deploy publishes; a failed or skipped one records nothing.
+        if: steps.deploy.outcome == 'success'
+        run: python trends.py publications --record-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Keep the publication times for the next collection
+        if: steps.deploy.outcome == 'success' && hashFiles('history/publications.jsonl') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: call-publications
+          path: history/publications.jsonl
+          retention-days: 2
 
       - name: Summary
         if: always()

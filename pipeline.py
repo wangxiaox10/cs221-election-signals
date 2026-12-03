@@ -161,6 +161,9 @@ def main(argv=None) -> int:
     ap.add_argument("--from-history", action="store_true",
                     help="build the dashboard from the stored weekly totals only (history/, #34): no API calls, "
                          "commenter ranking, stance trends and direction calls; this is what the site publishes")
+    ap.add_argument("--history-dir", type=Path, default=ROOT / "history",
+                    help="with --from-history: folder holding stance_weekly.jsonl, predictions.jsonl and "
+                         "publications.jsonl (default: history/)")
     ap.add_argument("--backtest", type=Path, default=ROOT / "backtests" / "pres2022.json",
                     help="saved historical backtest for the Historical tab (default backtests/pres2022.json)")
     args = ap.parse_args(argv)
@@ -253,7 +256,9 @@ def main(argv=None) -> int:
     # 4. rank + dashboard
     dashboard, summary_path = run_dir / "dashboard.html", run_dir / "summary.json"
     if ok and args.from_history:
-        trend_args = ["trends.py", "dashboard", "--html", str(dashboard), "--summary", str(summary_path)]
+        trend_args = ["trends.py", "dashboard", "--html", str(dashboard), "--summary", str(summary_path),
+                      "--history", str(args.history_dir / "stance_weekly.jsonl"),
+                      "--log", str(args.history_dir / "predictions.jsonl")]
         if args.backtest and Path(args.backtest).is_file():
             trend_args += ["--backtest", str(args.backtest)]
         ok = r.step("trends", trend_args)
