@@ -124,5 +124,24 @@ def test_video_ids_since_cap():
     assert _walk(_pages([("a", 1), ("old", 40)]), 3)[:2] == (["a"], True)
 
 
+def test_channel_ids_are_looked_up_by_id():
+    # LCP has no usable handle, so it is listed by channel ID; an ID must never be sent as a handle.
+    import run_ranker
+    calls, original = [], run_ranker.get
+    channel = {"id": "UCHGFbA0KWBgf6gMbyUCZeCQ", "snippet": {"title": "LCP - Assemblée nationale", "country": "FR"},
+               "contentDetails": {"relatedPlaylists": {"uploads": "UUlcp"}}}
+    run_ranker.get = lambda endpoint, **params: (calls.append(params), {"items": [channel]})[1]
+    try:
+        assert run_ranker.resolve_channel("UCHGFbA0KWBgf6gMbyUCZeCQ", "lcp") == ("LCP - Assemblée nationale", "UUlcp")
+        assert run_ranker.resolve_channel("@rtl_france", "rtl") is None   # resolved title is not RTL: skipped
+    finally:
+        run_ranker.get = original
+    assert calls[0].get("id") == "UCHGFbA0KWBgf6gMbyUCZeCQ" and "forHandle" not in calls[0]
+    assert calls[1].get("forHandle") == "rtl_france" and "id" not in calls[1]
+    # the handles that did not resolve in the November 2026 runs are gone from the panel
+    assert "@RTLFrance" not in run_ranker.CHANNELS and "@LCP" not in run_ranker.CHANNELS
+    assert run_ranker.CHANNELS["@rtl_france"] == "rtl" and run_ranker.CHANNELS["UCHGFbA0KWBgf6gMbyUCZeCQ"] == "lcp"
+
+
 if __name__ == "__main__":
-    test_matching(); test_split_attention(); test_title_decides_attribution(); test_dedup_and_ranking(); test_load_polls_and_dashboard(); test_video_ids_since_cap(); print("\nall tests passed")
+    test_matching(); test_split_attention(); test_title_decides_attribution(); test_dedup_and_ranking(); test_load_polls_and_dashboard(); test_video_ids_since_cap(); test_channel_ids_are_looked_up_by_id(); print("\nall tests passed")

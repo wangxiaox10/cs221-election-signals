@@ -64,11 +64,11 @@ CANDIDATES = {
     "Teddy Riner": "teddy riner",
 }
 # "@CNEWS" is left out: it resolves to a Taiwanese channel ("CNEWS匯流新聞網"), not the French CNEWS.
-# @RTLFrance and @LCP did not resolve in the 2026-11-27 run; check them in coverage.csv.
+# RTL is @rtl_france. LCP - Assemblée nationale has no usable handle, so it is listed by channel ID.
 CHANNELS = [
     "@franceinfo", "@FRANCE24", "@BFMTV", "@TF1INFO", "@LCI",
-    "@RTLFrance", "@lemondefr", "@LeFigaro", "@Mediapart",
-    "@PublicSenat", "@LCP",
+    "@rtl_france", "@lemondefr", "@LeFigaro", "@Mediapart",
+    "@PublicSenat", "UCHGFbA0KWBgf6gMbyUCZeCQ",
     "@hugodecrypteactus", "@GaspardG", "@Clemovitch", "@JeanMassiet", "@lemedia-tv",
 ]
 BASE_URL = "https://www.googleapis.com/youtube/v3/"
@@ -114,7 +114,8 @@ def collect_ids(key, handles, start, end, page_limit):
     ids = set()
     coverage = []
     for handle in handles:
-        channels = api_request("channels", key, part="id,snippet", forHandle=handle).get("items", [])
+        lookup = {"id": handle} if handle.startswith("UC") else {"forHandle": handle}
+        channels = api_request("channels", key, part="id,snippet", **lookup).get("items", [])
         if not channels:
             coverage.append({"handle": handle, "status": "unresolved", "channel_id": "",
                              "pages": 0, "search_video_ids": 0})
