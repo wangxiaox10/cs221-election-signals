@@ -35,7 +35,7 @@
           "binding": "DB",
           "database_name": "election-digest",
           // from `npx wrangler d1 create election-digest` (README); not a secret
-          "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+          "database_id": "c9fd4e4d-9e6a-4736-a3f8-d10089f78660",
           "migrations_dir": "migrations"
         }
       ]
