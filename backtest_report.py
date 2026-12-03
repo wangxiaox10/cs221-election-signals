@@ -19,7 +19,7 @@ and three prespecified YouTube-only methods, which use no poll at all:
 
 Holdout: the official result is used only to score. Nothing is tuned on it: the YouTube-only methods
 use the live defaults, and α, β of the combined methods come from polls published before the cutoff
-(a polls file dated after the cutoff is refused). Every method is scored on the same field, the 12
+(a polls file without a date, dated after the cutoff, or listing a poll that ended or was published after it is refused). Every method is scored on the same field, the 12
 official candidates, renormalised to 100 %.
 
 Inputs only exist before the cutoff:
@@ -69,13 +69,21 @@ MIN_FIT = 4          # estimate.combine fits α, β only with at least this many
 def load_polls(path: str | None = DEFAULT_POLLS) -> tuple[dict[str, float] | None, dict | None]:
     """The pre-cutoff poll average and its provenance, or (None, None) if there's no file.
 
-    Raises ValueError for a file dated after the cutoff: scoring it would leak post-cutoff polls."""
+    Raises ValueError for a file that can't be shown to predate the cutoff (no `_as_of`, `_as_of` after
+    it, or a listed poll ending or published after it): fitting on it would leak post-cutoff polls."""
     if not path or not os.path.isfile(path):
         return None, None
     raw = json.load(open(path, encoding="utf-8"))
+    cutoff = bt.CUTOFF.date().isoformat()
     as_of = raw.get("_as_of")
-    if as_of and as_of > bt.CUTOFF.date().isoformat():
-        raise ValueError(f"{path} is dated {as_of}, after the {bt.CUTOFF.date()} cutoff")
+    if not as_of:
+        raise ValueError(f"{path} has no _as_of date, so it can't be shown to predate the {cutoff} cutoff")
+    if str(as_of) > cutoff:
+        raise ValueError(f"{path} is dated {as_of}, after the {cutoff} cutoff")
+    late = [f"{q.get('institute', '?')} ({q.get('published') or q.get('end')})" for q in raw.get("_polls") or []
+            if max(str(q.get("end") or ""), str(q.get("published") or "")) > cutoff]
+    if late:
+        raise ValueError(f"{path} lists polls ending or published after the {cutoff} cutoff: {', '.join(late)}")
     polls = {k: float(v) for k, v in raw.items() if not k.startswith("_") and v is not None}
     meta = {"file": os.path.basename(path), "as_of": as_of, "source": raw.get("_source"),
             "method": raw.get("_method"), "n_polls": len(raw.get("_polls") or [])}

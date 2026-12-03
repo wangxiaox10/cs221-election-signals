@@ -67,7 +67,7 @@ Add `--backend nli` for the semantic classifier. The report holds aggregates onl
 
 The tab reports each method's mean absolute error, rank correlation and per-candidate errors. It also says how the live estimate compares with polls alone, and what comment support adds.
 
-**Holdout.** Nothing is tuned on the 2022 result. The YouTube-only methods use the live defaults. The live estimate's α and β come from polls published before the cutoff, and `backtest_report.py` refuses a polls file dated after the 8 April 2022 cutoff (exit code 2).
+**Holdout.** Nothing is tuned on the 2022 result. The YouTube-only methods use the live defaults. The live estimate's α and β come from polls published before the cutoff, and `backtest_report.py` refuses a polls file that can't be shown to predate the 8 April 2022 cutoff (exit code 2): one without an `_as_of` date, dated after the cutoff, or listing a poll that ended or was published after it.
 
 **Missing inputs.** When an input is missing, the method shows the reason instead of a number:
 - a candidate is absent from the polls;

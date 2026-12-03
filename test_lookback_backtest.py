@@ -142,6 +142,17 @@ def test_report_cli_scores_polls_and_refuses_late_polls():
     json.dump({"_as_of": "2022-04-11", **polls}, open(paths["late"], "w", encoding="utf-8"))
     assert _quiet(br.main, ["--videos", paths["v"], "--polls", paths["late"], "--out", out]) == 2
     assert _quiet(br.main, ["--videos", paths["v"], "--polls", os.path.join(d, "nope.json"), "--out", out]) == 2
+    # no date, or one listed poll after the cutoff even though the file claims an earlier date: refused
+    json.dump(polls, open(paths["late"], "w", encoding="utf-8"))
+    assert _quiet(br.main, ["--videos", paths["v"], "--polls", paths["late"], "--out", out]) == 2
+    json.dump({"_as_of": "2022-04-08", "_polls": [{"institute": "Ifop", "end": "2022-04-08"},
+                                                   {"institute": "Late", "end": "2022-04-07", "published": "2022-04-11"}],
+               **polls}, open(paths["late"], "w", encoding="utf-8"))
+    try:
+        br.load_polls(paths["late"])
+        raise AssertionError("a poll published after the cutoff was accepted")
+    except ValueError as e:
+        assert "Late (2022-04-11)" in str(e)
     # --no-polls: the YouTube-only methods, poll methods marked unavailable
     assert _quiet(br.main, ["--videos", paths["v"], "--comments", paths["c"], "--no-polls", "--out", out]) == 0
     w = json.load(open(out, encoding="utf-8"))["windows"]["30"]
