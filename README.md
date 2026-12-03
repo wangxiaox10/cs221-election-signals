@@ -209,7 +209,7 @@ Subscriber addresses never leave Cloudflare. After a successful weekly deploy, t
 - No upload when the run failed, or when `publish.py` returned paused or archived.
 - The Worker re-checks `site/config.json`: it refuses uploads during a blackout and cancels any queued edition when the silence starts.
 - **No digest after the result:** from the final round's close (2 May 2027, 20:00 Paris), the Worker refuses every upload and cancels anything still queued. That holds even if `project_end` is moved later to keep the site up. `digest.py` also builds nothing from then on (#47).
-- **Weekly, not daily:** the Dashboard workflow runs daily since #34. Its automatic runs send the edition on Mondays (Paris) only, and a manual run sends whatever its `send` input says.
+- **Weekly, on a daily workflow:** the Dashboard workflow runs daily since #34, and its automatic runs upload the edition every time. It still goes out once a week, because the edition id is the end of the latest finished week. That id stays the same all week, and the Worker sends each id once. If Monday's run fails, the next run sends that week's edition. An edition more than 6 days old (for example when the collection stopped) is refused (`stale_edition`), not sent late. A manual run sends whatever its `send` input says.
 - `DIGEST_SEND_ENABLED` in `wrangler.jsonc` is the send switch, separate from the signup switch. It ships as `"false"`.
 
 **Manual runs.** Actions › Dashboard › Run workflow lets you pick `send`:

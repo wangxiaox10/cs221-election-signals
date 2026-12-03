@@ -318,6 +318,19 @@ test("no digest once the second round's result is out, even for a queued edition
   } finally { s.restore(); }
 });
 
+test("an edition more than 6 days old is refused, not sent late", async () => {
+  const s = setup({ now: zoned(2026, 12, 14, 9, 0, config.timezone), extraEnv: DIGEST_ENV });
+  try {
+    await audience(s, 1);
+    const stale = await upload(s, edition("2026-12-07"));            // last week's: the collection stalled
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, "stale_edition");
+    assert.equal(s.DB.raw.prepare("SELECT COUNT(*) n FROM editions").get().n, 0);
+    assert.equal((await upload(s, edition("2026-12-08"))).status, 202);  // 6 days old: still this week's
+    assert.equal((await upload(s, edition("2026-12-14"))).status, 202);
+  } finally { s.restore(); }
+});
+
 test("send switch off: nothing goes to subscribers; test mode reaches only the test recipient", async () => {
   const s = setup({ extraEnv: { ...DIGEST_ENV, DIGEST_SEND_ENABLED: "false" } });
   try {

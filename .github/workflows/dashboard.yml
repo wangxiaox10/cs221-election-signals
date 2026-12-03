@@ -238,29 +238,24 @@ jobs:
 
       - name: Send the digest edition
         id: send
-        # #30: after a successful deploy. The digest is weekly but this workflow runs daily (#34), so
-        # automatic runs (after a collection or the daily fallback) send to all subscribers on Mondays
-        # (Paris) only; the two Monday runs share one edition id, so the second upload is "exists".
-        # Manual runs choose (default none). The Worker re-checks the calendar (blackout, and nothing
-        # once the second round's result is out) and its DIGEST_SEND_ENABLED switch, and prints counts
-        # only. A refusal (blackout, end, switch off) is expected and exits 3.
+        # #30: after a successful deploy. Automatic runs (after each collection, and the daily fallback)
+        # upload the edition every time; it is still weekly, because its id is the end of the latest
+        # finished week (#34): the same all week, and the Worker sends each id once ("exists" after
+        # that). A failed Monday is caught up by the next run. Manual runs choose (default none). The
+        # Worker re-checks the calendar (blackout, nothing once the second round's result is out), its
+        # DIGEST_SEND_ENABLED switch and the edition's age, and prints counts only. A refusal is
+        # expected and exits 3.
         if: steps.deploy.outcome == 'success' && steps.digest.outputs.edition == 'ready' && (github.event_name != 'workflow_dispatch' || inputs.send != 'none')
         continue-on-error: true
         env:
           DIGEST_ADMIN_TOKEN: ${{ secrets.DIGEST_ADMIN_TOKEN }}
           SEND_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.send || 'all' }}
-          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
-          if [ "$MANUAL" != "true" ] && [ "$(TZ=Europe/Paris date +%u)" != "1" ]; then
-            echo "not Monday in Paris: the weekly digest isn't sent today"
-            exit 0
-          fi
           set +e
           python scripts/upload_edition.py --dir site/digest --mode "$SEND_MODE" --github-output "$GITHUB_OUTPUT"
           code=$?
           if [ $code -ne 0 ] && [ $code -ne 3 ]; then exit $code; fi
           exit 0
-
       - name: Summary
         if: always()
         env:

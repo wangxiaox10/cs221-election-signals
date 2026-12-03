@@ -38,6 +38,10 @@ export const SEND = {
   // Resend remembers an Idempotency-Key for 24 hours; retries stop an hour before that, so a retry
   // can never be delivered as a second copy. What's still unresolved then is reported, not retried.
   retryWindowMs: 23 * 3600 * 1000,
+  // An edition id is its data's snapshot day: since #34 the end of the latest finished week, so it
+  // stays the same all week and each id is sent once. One older than this is a stale week (e.g. the
+  // collection stopped) and is refused rather than sent late.
+  maxEditionAgeDays: 6,
   backoffMs: 10 * 60 * 1000,        // doubles per attempt
   maxBackoffMs: 6 * 3600 * 1000,
 };
@@ -141,6 +145,9 @@ export async function handleAdmin(request, env, deps, now) {
     return json(200, { ok: true, code: "test_sent", edition_id: body.edition_id, sent });
   }
   if (!enabled(env)) return json(403, { ok: false, code: "sending_disabled" });
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: config.timezone }).format(now);   // YYYY-MM-DD, Paris
+  const ageDays = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${body.edition_id}T00:00:00Z`)) / (24 * 3600 * 1000);
+  if (ageDays > SEND.maxEditionAgeDays) return json(409, { ok: false, code: "stale_edition", edition_id: body.edition_id });
   const row = await env.DB.prepare(
     "INSERT INTO editions (edition_id, content, status, created_at) VALUES (?1, ?2, 'queued', ?3) ON CONFLICT(edition_id) DO NOTHING RETURNING edition_id",
   ).bind(body.edition_id, JSON.stringify(content), iso(now)).first();

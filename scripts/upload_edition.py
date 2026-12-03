@@ -6,10 +6,12 @@ upload_edition.py — hand the digest edition built by digest.py to the Worker, 
 
 mode "all" queues the edition for every confirmed subscriber (a repeat upload of the same edition
 is a no-op); "test" sends it only to the Worker's DIGEST_TEST_RECIPIENT, in every language. The
-Worker refuses during a blackout or after the project end, and while DIGEST_SEND_ENABLED is off.
+Worker refuses during a blackout or after the project end, while DIGEST_SEND_ENABLED is off, and
+an edition more than 6 days old (a stale week, e.g. when the collection stopped).
 
 Prints the Worker's answer code and counts only: no address passes through here. Exit codes:
-0 queued, already queued, or test sent; 3 refused by the calendar or the send switch (expected);
+0 queued, already queued, or test sent; 3 refused by the calendar, the send switch or as stale
+(expected);
 1 anything else.
 """
 from __future__ import annotations
@@ -23,7 +25,7 @@ import urllib.request
 from pathlib import Path
 
 LANGS = ("en", "fr", "zh-CN")
-EXPECTED_REFUSALS = {"closed_blackout", "closed_ended", "sending_disabled"}
+EXPECTED_REFUSALS = {"closed_blackout", "closed_ended", "sending_disabled", "stale_edition"}
 
 
 def payload(folder: Path, mode: str) -> dict:
