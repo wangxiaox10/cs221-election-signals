@@ -6,8 +6,8 @@
 #
 # Retention (README, "Data retention"): the weekly aggregates are treated like other stored YouTube
 # API data, kept at most 30 days (Developer Policies III.E.4). The file is restored from the previous
-# run's artifact, lines whose data was collected 27 days ago or more are dropped, and it is saved
-# again as an artifact that expires after 3 days (trend_history.ARTIFACT_DAYS). Nothing is committed,
+# run's artifact, each week's lines are removed 4 weeks (28 days) after their data was collected, and
+# it is saved again as an artifact that expires after 2 days (trend_history.ARTIFACT_DAYS). Nothing is committed,
 # and no comments, commenter ids or video data leave the runner.
 #
 # Needs YOUTUBE_API_KEY in the "production" environment.
@@ -80,5 +80,5 @@ jobs:
         with:
           name: stance-history
           path: history/stance_weekly.jsonl
-          retention-days: 3
+          retention-days: 2
           if-no-files-found: error

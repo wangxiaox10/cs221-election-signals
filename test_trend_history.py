@@ -188,7 +188,7 @@ def test_complete_weeks_are_frozen_and_the_current_week_is_replaced():
 
 
 def test_lines_expire_within_30_days_of_collection():
-    assert th.KEEP_DAYS + th.ARTIFACT_DAYS == th.RETENTION_DAYS == 30
+    assert th.KEEP_DAYS == 28 and th.KEEP_DAYS + th.ARTIFACT_DAYS <= th.RETENTION_DAYS == 30
     d = tempfile.mkdtemp()
     path = os.path.join(d, "h.jsonl")
     mon = datetime(2026, 11, 2, 12, tzinfo=UTC)
@@ -211,7 +211,8 @@ def test_lines_expire_within_30_days_of_collection():
              "method": th.METHOD, "collection": {"as_of": "2026-11-30T05:00:00Z"}}]
     later = datetime(2026, 12, 29, 9, tzinfo=UTC)
     assert th.prune(hist, later)[0] == []
-    assert th.prune(hist, datetime(2026, 12, 20, tzinfo=UTC))[0] == hist
+    assert th.prune(hist, datetime(2026, 12, 28, 4, 59, tzinfo=UTC))[0] == hist   # 4 weeks minus a minute
+    assert th.prune(hist, datetime(2026, 12, 28, 5, 0, tzinfo=UTC))[0] == []      # exactly 4 weeks: removed
     assert th.prune([{"week_start": "x"}], later) == ([], 1)                    # unknown collection time: dropped
 
 

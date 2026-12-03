@@ -276,7 +276,7 @@ Every week a run collects gets one line per roster candidate, zeros included. A 
 
 ### Data retention
 
-**Decision: the weekly aggregates are kept for at most 30 days, like any other stored YouTube API data.**
+**Decision: each week's aggregates are saved in `history/stance_weekly.jsonl` and removed 4 weeks (28 days) after they were collected. Every stored copy stays within the 30-day limit on stored YouTube API data.**
 
 The YouTube API Services [Developer Policies](https://developers.google.com/youtube/terms/developer-policies) don't grant indefinite storage of aggregates, so the project doesn't assume it:
 - **III.E.4** limits stored Non-Authorized Data, which includes public comments and statistics retrieved without user credentials, to 30 calendar days. After that it must be deleted or refreshed.
@@ -284,12 +284,12 @@ The YouTube API Services [Developer Policies](https://developers.google.com/yout
 
 **How it's enforced:**
 - Each line records when its source data was collected (`collection.as_of`).
-- Every write drops lines collected 27 days or more before the current collection (`trend_history.KEEP_DAYS`).
-- The workflow artifact holding the file expires after 3 days (`ARTIFACT_DAYS`, `retention-days: 3`), so no stored copy is ever 30 days old.
+- Every write removes lines collected 4 weeks (28 days) or more before the current collection (`trend_history.KEEP_DAYS`).
+- The workflow artifact holding the file expires after 2 days (`ARTIFACT_DAYS`, `retention-days: 2`), so no stored copy is older than 30 days.
 - `history/` is git-ignored, and the workflow can't push, so no copy survives in git history.
-- If the daily run stops for more than 3 days, the history expires and the next run starts a new one. Collecting a week again then counts as the refresh the terms allow.
+- If the daily run stops for more than 2 days, the history expires and the next run starts a new one. Collecting a week again then counts as the refresh the terms allow.
 
-**What this means for trends:** a trend spans about the last three to four finished weeks plus the current one, not the whole campaign. #33 and #34 should plan their charts and direction calls around that window. Any page that shows these numbers needs the "not from YouTube" disclosure (III.E.4.h). Revisit this decision only after a policy review or explicit permission from YouTube.
+**What this means for trends:** a trend spans about the last four finished weeks plus the current one, not the whole campaign. #33 and #34 should plan their charts and direction calls around that window. Any page that shows these numbers needs the "not from YouTube" disclosure (III.E.4.h). Revisit this decision only after a policy review or explicit permission from YouTube.
 
 ## Exploratory YouTube score (attention × support)
 

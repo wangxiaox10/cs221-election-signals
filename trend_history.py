@@ -9,8 +9,8 @@ saves again as a short-lived workflow artifact; it is never committed.
 Retention (README, "Data retention"): the aggregates are treated like any other stored API data,
 which the YouTube API terms limit to 30 days (Developer Policies III.E.4). Every write drops lines
 whose source data was collected KEEP_DAYS or more before the current collection, and the artifact
-expires after ARTIFACT_DAYS, so no stored copy is older than RETENTION_DAYS. Trends therefore span
-about the last three to four weeks.
+expires after ARTIFACT_DAYS: each week is removed 4 weeks (28 days) after collection, and no stored
+copy outlives RETENTION_DAYS. Trends therefore span about the last four weeks.
 
 Collection (`collect`)
   * a finished week (Monday 00:00 to Sunday 24:00, Europe/Paris) is collected once, after it ends,
@@ -73,9 +73,10 @@ DEFAULT_HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hist
 VIDEO_LOOKBACK_DAYS = 7
 MAX_CATCH_UP = 4                      # finished weeks a default run fills in after missed runs
 INTERVAL = 0.90
+KEEP_DAYS = 28                        # each week's line is removed 4 weeks after its data was collected
+ARTIFACT_DAYS = 2                     # workflow artifact lifetime (trends.yml retention-days)
 RETENTION_DAYS = 30                   # YouTube API Developer Policies III.E.4: stored API data ≤ 30 days
-ARTIFACT_DAYS = 3                     # workflow artifact lifetime (trends.yml retention-days)
-KEEP_DAYS = RETENTION_DAYS - ARTIFACT_DAYS   # a line plus the artifact holding it stays under 30 days
+assert KEEP_DAYS + ARTIFACT_DAYS <= RETENTION_DAYS   # no stored copy, artifact included, outlives the limit
 STANCES = ("support", "oppose", "neutral")
 
 
