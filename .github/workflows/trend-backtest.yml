@@ -1,0 +1,71 @@
+# Replay the stance-trend direction rule on the 2022 campaign (#33). Manual runs only.
+#
+# Collects 2022 videos and comments (7 March to the 8 April silence) for the chosen channels, replays
+# the rule of TREND_RULE.md at each Monday prediction time against the 2022 polls (NSPPolls, with
+# publication dates), and keeps backtests/trend2022.json (aggregates only) as an artifact. The raw
+# videos and comments stay on the runner. Nothing is deployed, committed or pushed.
+#
+# Quota: walking three channels' uploads back to March 2022 costs about 1 unit per 50 uploads, plus
+# 1 unit per 100 comments on videos about a candidate (at most max_comment_pages per video): a few
+# thousand units with the defaults.
+#
+# Needs YOUTUBE_API_KEY in the "production" environment.
+name: Trend backtest 2022
+
+on:
+  workflow_dispatch:
+    inputs:
+      channels:
+        description: "Channel handles, space-separated"
+        default: "@FRANCE24 @franceinfo @BFMTV"
+      max_comment_pages:
+        description: "Comment pages (100 comments) per video, newest first"
+        default: "50"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trend-backtest-2022
+  cancel-in-progress: false
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install numpy
+
+      - name: Collect 2022 videos and comments (stays on the runner)
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          CHANNELS: ${{ inputs.channels }}
+          MAX_PAGES: ${{ inputs.max_comment_pages }}
+        shell: bash
+        run: |
+          args=()
+          for c in $CHANNELS; do args+=(--channel "$c"); done
+          python trend_backtest.py collect --out "$RUNNER_TEMP/trend2022-collection.json" \
+            --max-comment-pages "$MAX_PAGES" "${args[@]}"
+
+      - name: Replay the rule and write the aggregate report
+        run: |
+          python trend_backtest.py evaluate --collection "$RUNNER_TEMP/trend2022-collection.json" \
+            --out backtests/trend2022.json
+          python trend_backtest.py summary --report backtests/trend2022.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: trend-backtest-2022
+          path: backtests/trend2022.json
+          retention-days: 28            # derived from YouTube data: the 4-week rule (README, "Data retention")
+          if-no-files-found: error

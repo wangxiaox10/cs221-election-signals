@@ -511,6 +511,34 @@ Neither workflow pushes to the repository. Publishing doesn't use `YOUTUBE_API_K
 
 The views-based page (attention from video views, calibration, vote estimate) is still built by `python pipeline.py` with a fresh collection, for local analysis.
 
+## Replaying the trend rule on 2022 (#33)
+
+Before trusting any live call, `trend_backtest.py` tests **the exact rule the dashboard uses** (`TREND_RULE.md`) on the 2022 first-round campaign. The question: does the direction of YouTube support predict the direction of the next poll move?
+
+```powershell
+python trend_backtest.py collect --out trend2022-collection.json   # needs YOUTUBE_API_KEY; raw data, keep local
+python trend_backtest.py evaluate --collection trend2022-collection.json --out backtests/trend2022.json
+```
+
+In CI, run **Actions → Trend backtest 2022 → Run workflow**. It collects France 24, franceinfo and BFMTV by default and keeps only the aggregate report, as a 28-day artifact. The raw videos and comments stay on the runner, and nothing is deployed or pushed.
+
+**How the replay works:**
+- **Weeks:** Monday–Sunday weeks from 14 March 2022, the first Monday after 11 March, up to the silence on 9 April. They're built exactly like the live weekly totals (`trend_history.weekly_totals`): videos reach back 7 days, and a week with collection gaps gives no call.
+- **Prediction times:** each Monday with two complete weeks before it, which gives **28 March and 4 April 2022**.
+  - Only comments published before that Monday count.
+  - The cutoff guard from PR #25 also drops comments edited on or after it, since the API only returns their current text.
+- **Calls:** the rule's thresholds come only from the block in `TREND_RULE.md` (`trend_rule.py`). Too few commenters taking a side → no call. Those abstentions are counted and never scored.
+- **Target:** the rule's own check. It's the first first-round poll whose fieldwork starts after the prediction day, against the same polling firm's previous poll with the same line-up. Polls come from NSPPolls, the source `bloc_polls.py --nsppolls` reads, with publication dates (#17).
+  - **Why not the poll average:** the issue suggested comparing poll averages, but the live calls are checked per firm. The replay tests the rule as written, so the two can't diverge.
+- **Baselines**, on exactly the same (week, candidate) pairs:
+  - **stable:** always no change;
+  - **momentum:** the target firm's latest move **already published** at the prediction time, meaning published on an earlier day, since a date alone can't show a poll was out by midnight. A pair without one counts as a miss.
+- **Report** (`backtests/trend2022.json`, aggregates only): hit rates, confusion matrices (up / stable / down) and the abstention rate, each next to both baselines. It adds a bootstrap over prediction weeks, because one week's calls for different candidates are correlated.
+
+**Result: not run yet.** The 2022 comments need the production API key, so the first result will come from the workflow above. This section will then report it as it is, including if the rule doesn't beat "stable" or momentum.
+
+**What to expect from it:** two prediction weeks, about a dozen candidates each, and many abstentions are a very small sample. The bootstrap over two weeks can only say whether a difference is visible at all. A hit rate from this replay is a sanity check, not evidence that the rule works.
+
 ## Exploratory YouTube score (attention × support)
 
 With `--stance`, the dashboard adds an exploratory **attention × support** score. With `--polls`, it also adds a table of reference polls. `pipeline.py --stance` does both.

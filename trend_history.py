@@ -68,8 +68,11 @@ import numpy as np
 PARIS = ZoneInfo("Europe/Paris")
 METHOD = "stance-weekly-v2"
 SCHEMA = 3
-PRIOR_STRENGTH = 20.0
-PRIOR_SHARE = 0.5                     # fixed: a pooled, week-dependent target would move small candidates
+import trend_rule
+
+_RULE = trend_rule.load()             # the shrinkage prior is part of the rule (TREND_RULE.md)
+PRIOR_STRENGTH = _RULE["prior_strength"]
+PRIOR_SHARE = _RULE["prior_share"]    # fixed: a pooled, week-dependent target would move small candidates
 DEFAULT_HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "history", "stance_weekly.jsonl")
 VIDEO_LOOKBACK_DAYS = 7
 MAX_CATCH_UP = 4                      # finished weeks a default run fills in after missed runs
