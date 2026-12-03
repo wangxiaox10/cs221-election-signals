@@ -81,7 +81,10 @@ def test_workflow_sends_only_after_a_deploy_and_lets_manual_runs_choose():
     wf = (ROOT / ".github" / "workflows" / "dashboard.yml").read_text(encoding="utf-8")
     step = wf.split("- name: Send the digest edition", 1)[1].split("- name:", 1)[0]
     assert "steps.deploy.outcome == 'success'" in step and "steps.digest.outputs.edition == 'ready'" in step
-    assert "github.event_name == 'schedule' || inputs.send != 'none'" in step
+    assert "github.event_name != 'workflow_dispatch' || inputs.send != 'none'" in step
+    # the workflow runs daily (#34) but the digest is weekly: automatic runs send on Mondays (Paris) only
+    assert 'TZ=Europe/Paris date +%u)" != "1"' in step and '[ "$MANUAL" != "true" ]' in step
+    assert "SEND_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.send || 'all' }}" in step
     assert "DIGEST_ADMIN_TOKEN: ${{ secrets.DIGEST_ADMIN_TOKEN }}" in step and "continue-on-error: true" in step
     assert "options: [none, test, all]" in wf and "default: none" in wf.split("send:", 1)[1].split("permissions:", 1)[0]
     assert wf.index("- name: Deploy to Cloudflare") < wf.index("- name: Send the digest edition") < wf.index("- name: Summary")
@@ -89,6 +92,6 @@ def test_workflow_sends_only_after_a_deploy_and_lets_manual_runs_choose():
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
-        if name.startswith("test_"):
+        if name.startswith("test_") and callable(fn):        # not the imported test_digest module
             fn()
     print("all upload tests passed")

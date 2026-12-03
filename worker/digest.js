@@ -16,9 +16,18 @@
 // the duplicate. Provider errors are retried with backoff, up to SEND.maxAttempts.
 //
 // Switches: DIGEST_SEND_ENABLED must be "true" for mode "all" and for the sender to run (test mode
-// works without it). No edition is accepted or sent during a blackout or after project_end.
+// works without it). No edition is accepted or sent during a blackout, or once the second round's
+// result is out (the final round's close, 2 May 2027 20:00 Paris) or project_end has passed.
 import config from "../site/config.json" with { type: "json" };
-import { signupState } from "./calendar.js";
+import { finalRoundClose, signupState } from "./calendar.js";
+
+// Whether digests may be accepted and sent at `now`: closed during a blackout, and for good once the
+// final round has closed (no post-election digest, even if project_end is later) or project_end passed.
+export function digestState(now, cfg = config) {
+  const close = finalRoundClose(cfg);
+  if (now >= close) return { open: false, reason: "ended", end: close.toISOString() };
+  return signupState(now, cfg);
+}
 import { escHtml, hmac, iso, json, normEmail, sha256 } from "./signup.js";
 import { unsubscribeHeaders, unsubscribeToken, unsubscribeUrl } from "./unsubscribe.js";
 
@@ -106,7 +115,7 @@ export async function handleAdmin(request, env, deps, now) {
   let body;
   try { body = JSON.parse(raw); } catch { body = null; }
   if (!validEdition(body)) return json(400, { ok: false, code: "invalid_edition" });
-  const state = signupState(now, config);
+  const state = digestState(now);
   if (!state.open) return json(state.reason === "ended" ? 410 : 409, { ok: false, code: closedCode(state) });
   if (!env.DB || !env.RESEND_API_KEY || !env.DIGEST_FROM || !env.UNSUBSCRIBE_SECRET) {
     console.error("admin: missing binding or secret");
@@ -171,7 +180,7 @@ export async function sendPending(env, deps, now, opts = {}) {
     "SELECT edition_id, content, created_at FROM editions WHERE status IN ('queued', 'sending') ORDER BY edition_id",
   ).all();
   for (const ed of editions) {
-    const state = signupState(now, config);
+    const state = digestState(now);
     if (!state.open) {
       await env.DB.prepare("UPDATE editions SET status = 'cancelled', finished_at = ?2, note = ?3 WHERE edition_id = ?1 AND status IN ('queued', 'sending')")
         .bind(ed.edition_id, iso(now), closedCode(state)).run();

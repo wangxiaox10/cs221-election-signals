@@ -2,8 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../index.js";
-import { SEND, sendPending, svixSignature } from "../digest.js";
-import { blackoutWindows, projectEnd } from "../calendar.js";
+import { SEND, digestState, sendPending, svixSignature } from "../digest.js";
+import { blackoutWindows, finalRoundClose, projectEnd, zoned } from "../calendar.js";
 import { purge, purgeDate } from "../unsubscribe.js";
 import config from "../../site/config.json" with { type: "json" };
 import { setup, later, HOUR, ADDR } from "./helpers.mjs";
@@ -16,6 +16,7 @@ const DIGEST_ENV = { DIGEST_ADMIN_TOKEN: ADMIN, DIGEST_SEND_ENABLED: "true", DIG
   DIGEST_REPORT_TO: REPORT_TO, RESEND_WEBHOOK_SECRET: WEBHOOK };
 const LANGS = ["en", "fr", "zh-CN"];
 const MIN = 60 * 1000;
+const DAY = 24 * HOUR;
 
 function edition(id = "2026-12-14", mode = "all") {
   const e = { edition_id: id, mode, subjects: {}, html: {}, text: {} };
@@ -214,6 +215,37 @@ test("no send during a blackout or after the end, even for a queued edition", as
     assert.equal(e.status, 410);
     assert.equal((await e.json()).code, "closed_ended");
     assert.equal(s.DB.raw.prepare("SELECT COUNT(*) n FROM editions").get().n, 1);
+  } finally { s.restore(); }
+});
+
+test("no digest once the second round's result is out, even for a queued edition", async () => {
+  const close = finalRoundClose(config);
+  assert.equal(close.toISOString(), "2027-05-02T18:00:00.000Z");              // 20:00 Paris, polls closed
+  const s = setup({ now: zoned(2027, 4, 26, 9, 0, config.timezone), extraEnv: DIGEST_ENV });
+  try {
+    await audience(s, 2);
+    s.clock.now = zoned(2027, 4, 27, 7, 0, config.timezone);                  // the last regular Monday edition
+    assert.equal((await upload(s, edition("2027-04-27"))).status, 202);
+    // the sender doesn't run again until after the result: what's still queued is cancelled, never sent
+    s.clock.now = close;
+    const r = await sendPending(s.env, s.deps, s.clock.now);
+    assert.deepEqual(r.cancelled, ["2027-04-27"]);
+    assert.equal(digests(s.sent).length, 0);
+    assert.deepEqual({ ...s.DB.raw.prepare("SELECT status, note FROM editions").get() },
+                     { status: "cancelled", note: "closed_ended" });
+    // uploads after the result are refused, in either mode
+    for (const mode of ["all", "test"]) {
+      s.clock.now = later(close, DAY * 3);
+      const u = await upload(s, edition("2027-05-04", mode));
+      assert.equal(u.status, 410, mode);
+      assert.equal((await u.json()).code, "closed_ended");
+    }
+    // even if project_end is moved later to keep the site up, the digest stays closed after the result
+    const kept = { ...config, project_end: "2027-06-30T20:00" };
+    assert.equal(digestState(zoned(2027, 4, 27, 7, 0, config.timezone), kept).open, true);       // between the rounds
+    assert.equal(digestState(later(close, -MIN), kept).reason, "blackout");                       // the vote day itself
+    assert.deepEqual(digestState(close, kept), { open: false, reason: "ended", end: close.toISOString() });
+    assert.equal(digestState(later(close, 30 * DAY), kept).reason, "ended");
   } finally { s.restore(); }
 });
 

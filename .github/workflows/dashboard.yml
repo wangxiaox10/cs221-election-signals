@@ -238,15 +238,23 @@ jobs:
 
       - name: Send the digest edition
         id: send
-        # #30: after a successful deploy. Scheduled runs send to all subscribers; manual runs choose
-        # (default none). The Worker re-checks the calendar and its DIGEST_SEND_ENABLED switch, and
-        # prints counts only. A refusal (blackout, end, switch off) is expected and exits 3.
-        if: steps.deploy.outcome == 'success' && steps.digest.outputs.edition == 'ready' && (github.event_name == 'schedule' || inputs.send != 'none')
+        # #30: after a successful deploy. The digest is weekly but this workflow runs daily (#34), so
+        # automatic runs (after a collection or the daily fallback) send to all subscribers on Mondays
+        # (Paris) only; the two Monday runs share one edition id, so the second upload is "exists".
+        # Manual runs choose (default none). The Worker re-checks the calendar (blackout, and nothing
+        # once the second round's result is out) and its DIGEST_SEND_ENABLED switch, and prints counts
+        # only. A refusal (blackout, end, switch off) is expected and exits 3.
+        if: steps.deploy.outcome == 'success' && steps.digest.outputs.edition == 'ready' && (github.event_name != 'workflow_dispatch' || inputs.send != 'none')
         continue-on-error: true
         env:
           DIGEST_ADMIN_TOKEN: ${{ secrets.DIGEST_ADMIN_TOKEN }}
-          SEND_MODE: ${{ github.event_name == 'schedule' && 'all' || inputs.send }}
+          SEND_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.send || 'all' }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
+          if [ "$MANUAL" != "true" ] && [ "$(TZ=Europe/Paris date +%u)" != "1" ]; then
+            echo "not Monday in Paris: the weekly digest isn't sent today"
+            exit 0
+          fi
           set +e
           python scripts/upload_edition.py --dir site/digest --mode "$SEND_MODE" --github-output "$GITHUB_OUTPUT"
           code=$?
