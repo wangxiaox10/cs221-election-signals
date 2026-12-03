@@ -238,30 +238,30 @@ Commenters aren't a representative sample of voters. Brigading, bots and sarcasm
 
 ## Weekly stance history (#32)
 
-The trend charts and weekly direction calls (#33, #34) need per-candidate support week after week, for months. The comments behind those numbers can't be kept that long: the YouTube API terms require collected data to be refreshed or deleted within 30 days. So each run saves only **weekly aggregates** to `history/stance_weekly.jsonl`. These are counts of commenters per candidate and stance, with no comment text, commenter or comment IDs, or anything else that identifies a person. That file is the one thing the scheduled run commits.
+The trend charts and weekly direction calls (#33, #34) need per-candidate support week after week, for months. The comments behind those numbers can't be kept that long: the YouTube API terms require collected data to be refreshed or deleted within 30 days. So the project keeps only **weekly aggregates** in `history/stance_weekly.jsonl`, committed to the repository. These are counts of commenters per candidate and stance, with no comment text, commenter or comment IDs, or anything else that identifies a person. The dashboard can be rebuilt from this file at any time without calling the API.
+
+**Each week is collected once, then frozen.**
+- **Finished weeks:** a week runs Monday 00:00 to Sunday 24:00, Paris time. After it ends, it's collected once and marked *complete*. From then on, no run recounts it, so a direction call made from it can never change.
+- **The current week** is collected on every daily run, from Monday 00:00 to now. It's marked *partial* and replaced by each later run, until it's frozen on the Monday after.
+- **Catching up:** by default a run collects only the current week, plus any finished week that isn't frozen yet: last week on Monday, or up to 4 weeks after missed runs.
 
 ```powershell
-python pipeline.py --stance --history history/stance_weekly.jsonl
+python trend_history.py collect --weeks 4    # one-time backfill: the last 4 finished weeks and this week
+python trend_history.py collect              # daily: freeze last week if needed, refresh this week
 ```
 
-- **Opt-in:** without `--history`, nothing is written, so test runs and local experiments don't touch the committed file. The history also only grows from fresh collections: `--no-collect` re-ranking skips it.
-- **Weeks** run Monday 00:00 to Monday 00:00, Paris time, by comment date.
-- **Same footing every week:** a week counts the comments posted in it on videos published that week or in the 7 days before. Every week is then counted from the same kind of video set, whatever the run's 30-day collection window.
-- **One stance per commenter, candidate and week:** the majority of their comments that week, ties → neutral.
-- **Each line** (one per week, candidate, roster and classifier) holds:
-  - the raw counts (supportive, critical, neutral, commenters, comments, videos, channels);
-  - the shrunk support share and its 90 % interval (20 pseudo-commenters towards that week's pooled share);
-  - coverage, the collection window and the git commit.
-- **Coverage:** a week is *complete* only if it had ended at collection time and the collection window covers it and its 7-day video lookback; otherwise it's *partial*, with the reason.
-- **Reruns:** a rerun of a week replaces its lines, but a complete week is never replaced by a partial recount.
-- **Sampling caveat:** comments are fetched by relevance, 3 pages per video by default, so a week's count is a sample of its comments, not all of them.
+The **Stance trends** GitHub workflow (`.github/workflows/trends.yml`) runs `collect` daily at 04:47 UTC and commits only the history file. For the one-time backfill, run it by hand from the Actions tab with **weeks** = 4. It needs `YOUTUBE_API_KEY` in the `production` environment, and GitHub Actions must be allowed to push to `main` (Settings → Actions → General → Workflow permissions, plus any branch protection rule).
 
-The file can also be updated by hand from a run folder:
+**What a week counts:**
+- **Comments** posted in the week, on videos published that week or in the 7 days before. Every week is then counted from the same kind of video set. Only videos about a candidate have their comments fetched, newest first, stopping at the earliest week needed.
+- **Commenters:** one stance per commenter, candidate and week (the majority of their comments that week; ties → neutral). Over several weeks these add up to commenter-weeks: weekly totals can't tell whether two weeks' commenters are the same person, by design.
+- **Shrunk support share:** (supportive + 20 × 0.5) / (supportive + critical + 20), with its 90 % interval. The pull is towards a fixed 50 %, so a small candidate's trend is never driven by the other candidates. Raw counts are stored too, so any other rule can be recomputed.
 
-```powershell
-python trend_history.py update --labels runs/<run>/stance_labels.json --videos runs/<run>/videos.json `
-    --as-of 2026-12-07T05:00:00Z --window-start 2026-11-07T05:00:00Z --history history/stance_weekly.jsonl
-```
+**Each line** (one per week, candidate, roster and classifier) also records coverage, the collection window, how many of the week's videos were cut by the comment page cap (`--max-pages`, 20 pages of 100 by default), channels cut by the video cap, and the git commit.
+
+**Quota:** a daily run reads two weeks of uploads per channel and the comments posted since Monday on videos about a candidate, typically a few hundred units. The backfill reads five weeks of uploads and pages back through newer comments to reach older weeks, so it costs more; run it once.
+
+`trend_history.py update` adds weeks from saved `stance_labels.json` and `videos.json` files without calling the API (used by the tests).
 
 ## Exploratory YouTube score (attention × support)
 

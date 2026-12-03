@@ -1,34 +1,36 @@
 """
-trend_history.py — keep weekly per-candidate stance totals after the comments are deleted (#32).
+trend_history.py — weekly per-candidate stance totals, collected once and kept (#32).
 
 The YouTube API terms require collected data to be refreshed or deleted within 30 days, so the
-comments behind a stance trend can't be kept. Their weekly *aggregates* can: counts of commenters
-per candidate and stance, with no text and nothing that identifies a person. Each pipeline run
-adds its weeks to an append-only JSON Lines file, and the trend charts and direction calls (#33,
-#34) read that file.
+comments behind a trend can't be kept. Their weekly *aggregates* can: counts of commenters per
+candidate and stance, with no text and nothing that identifies a person. They live in an
+append-only JSON Lines file committed to the repository (history/stance_weekly.jsonl), and the
+dashboard is built from that file, so a deploy never needs to collect again.
 
-What a week counts (method "stance-weekly-v1")
-  * week        Monday 00:00 to the next Monday 00:00, Europe/Paris, by the comment's publishedAt
-  * comments    those published in the week on videos published in the week or the 7 days before
-                it, so every week is counted from the same kind of video set, whatever the run's
-                collection window
-  * commenters  one stance per (commenter, candidate, week): the majority of their comments that
-                week, ties → neutral (as stance.aggregate)
-  * shrunk share  (support + k·p0) / (support + oppose + k), k = 20 pseudo-commenters, p0 = the
-                pooled support share of all candidates that week; interval = 90 % of the matching
-                Beta posterior. Raw counts are stored too, so any other rule can be recomputed.
-  * coverage    "complete" when the collection window covers the week and its video lookback, and
-                the week has ended at collection time; otherwise "partial", with the reason
+Collection (`collect`)
+  * a finished week (Monday 00:00 to Sunday 24:00, Europe/Paris) is collected once, after it ends,
+    and then **frozen**: later runs never recount it, so a direction call made from it can't change
+  * the current week is collected on every run (daily) from Monday 00:00 to now, marked partial,
+    and replaced by each later run until it is frozen on the Monday after
+  * one run fetches each channel's videos from the earliest week's video lookback (below) to now,
+    and the comments of the videos about a candidate, newest first, back to the earliest week's
+    Monday; a video whose page cap ran out before that is counted as truncated for the weeks it serves
+  * `--weeks N` collects the last N finished weeks too (the one-time backfill); by default a run
+    collects the finished weeks since the newest frozen one (up to 4, after missed runs), so a
+    daily run normally fetches just the current week
 
-Updating the file
-  * one line per (week, candidate, roster, backend, method); every roster candidate gets a line,
-    zeros included, so "no commenters" is explicit
-  * a rerun of a week replaces that week's lines; a complete week is never replaced by a partial
-    count of it (a later run's window may cut it)
+What a week counts (method "stance-weekly-v2")
+  * comments published in the week on videos published in the week or the 7 days before it, so
+    every week is counted from the same kind of video set
+  * commenters: one stance per (commenter, candidate, week), the majority of their comments that
+    week, ties → neutral (as stance.aggregate). Over several weeks these add up to commenter-weeks:
+    weekly totals can't tell whether two weeks' commenters are the same person, by design
+  * shrunk share: (support + k·0.5) / (support + oppose + k), k = 20 pseudo-commenters towards a
+    fixed 50 %, so a small candidate's trend is never driven by the other candidates; the interval
+    is 90 % of the matching Beta posterior. Raw counts are stored, so any other rule can be recomputed.
 
-    python trend_history.py update --labels stance_labels.json --videos videos.json \\
-        --as-of 2026-12-07T05:00:00Z --window-start 2026-11-07T05:00:00Z \\
-        --history history/stance_weekly.jsonl
+    python trend_history.py collect                 # daily: freeze last week if needed, refresh this week
+    python trend_history.py collect --weeks 4       # one-time backfill of the last 4 finished weeks
 """
 from __future__ import annotations
 
@@ -44,10 +46,13 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 PARIS = ZoneInfo("Europe/Paris")
-METHOD = "stance-weekly-v1"
-SCHEMA = 1
+METHOD = "stance-weekly-v2"
+SCHEMA = 2
 PRIOR_STRENGTH = 20.0
+PRIOR_SHARE = 0.5                     # fixed: a pooled, week-dependent target would move small candidates
+DEFAULT_HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "history", "stance_weekly.jsonl")
 VIDEO_LOOKBACK_DAYS = 7
+MAX_CATCH_UP = 4                      # finished weeks a default run fills in after missed runs
 INTERVAL = 0.90
 STANCES = ("support", "oppose", "neutral")
 
@@ -96,14 +101,17 @@ def coverage(start: datetime, end: datetime, window_start: datetime, as_of: date
 
 def weekly_totals(labels: list[dict], videos: list[dict], names: list[str], *, as_of: datetime,
                   window_start: datetime, roster: str, backend: str, run: str | None = None,
-                  commit: str | None = None, computed_at: datetime | None = None) -> list[dict]:
-    """History lines for every week that has a labelled comment, one per roster candidate."""
+                  commit: str | None = None, computed_at: datetime | None = None,
+                  weeks: list[datetime] | None = None, truncated_videos=(), capped_channels=()) -> list[dict]:
+    """History lines, one per roster candidate, for each of `weeks` (week starts) or, by default,
+    each week holding a labelled comment."""
     if as_of.tzinfo is None or window_start.tzinfo is None:
         raise ValueError("as_of and window_start must be timezone-aware")
     vids = {v["id"]: v for v in videos}
     per_author = defaultdict(Counter)                       # (week, candidate, author) -> labels
     comments, vid_sets, ch_sets = Counter(), defaultdict(set), defaultdict(set)
-    weeks: dict[str, datetime] = {}
+    wanted = {w.date().isoformat(): w for w in weeks} if weeks is not None else None
+    weeks: dict[str, datetime] = dict(wanted or {})
     for r in labels:
         t, v = parse_ts(r.get("publishedAt")), vids.get(r.get("videoId"))
         if t is None or v is None or r.get("label") not in STANCES or r.get("target") not in names:
@@ -115,6 +123,8 @@ def weekly_totals(labels: list[dict], videos: list[dict], names: list[str], *, a
         if vt is None or not (ws - timedelta(days=VIDEO_LOOKBACK_DAYS) <= vt < week_end(ws)):
             continue                                          # video outside the week's lookback
         key = ws.date().isoformat()
+        if wanted is not None and key not in wanted:
+            continue
         weeks[key] = ws
         per_author[(key, r["target"], r["author"])][r["label"]] += 1
         comments[(key, r["target"])] += 1
@@ -125,14 +135,16 @@ def weekly_totals(labels: list[dict], videos: list[dict], names: list[str], *, a
         top = cnt.most_common()
         counts[(key, cand)][top[0][0] if len(top) == 1 or top[0][1] > top[1][1] else "neutral"] += 1
     stamp = _iso(computed_at or datetime.now(timezone.utc))
+    truncated = set(truncated_videos)
     lines = []
     for key in sorted(weeks):
         ws = weeks[key]
         we = week_end(ws)
         state, why = coverage(ws, we, window_start, as_of)
-        tot_s = sum(counts[(key, n)]["support"] for n in names)
-        tot_o = sum(counts[(key, n)]["oppose"] for n in names)
-        p0 = min(max(tot_s / (tot_s + tot_o), 0.01), 0.99) if tot_s + tot_o else 0.5
+        lookback = ws - timedelta(days=VIDEO_LOOKBACK_DAYS)
+        served = {v["id"] for v in videos
+                  if (vt := parse_ts(v["snippet"].get("publishedAt"))) and lookback <= vt < we}
+        p0 = PRIOR_SHARE
         for n in names:
             c = counts[(key, n)]
             s, o, u = c["support"], c["oppose"], c["neutral"]
@@ -149,7 +161,9 @@ def weekly_totals(labels: list[dict], videos: list[dict], names: list[str], *, a
                 "prior": {"strength": PRIOR_STRENGTH, "p0": round(p0, 4)},
                 "coverage": state, "partial_reason": why,
                 "collection": {"window_start": _iso(window_start), "as_of": _iso(as_of),
-                               "video_lookback_days": VIDEO_LOOKBACK_DAYS},
+                               "video_lookback_days": VIDEO_LOOKBACK_DAYS,
+                               "videos_truncated": len(served & truncated),
+                               "channels_capped": sorted(capped_channels)},
                 "computed_at": stamp, "run": run, "commit": commit,
             })
     return lines
@@ -176,25 +190,31 @@ def read_history(path: str) -> list[dict]:
 
 
 def merge(existing: list[dict], new: list[dict]) -> tuple[list[dict], dict]:
-    """Replace the weeks `new` recounts, except that a complete week is never replaced by a partial one."""
+    """Add `new` weeks. A complete week already in the history is frozen and never replaced; a
+    partial one (the current week) is replaced by any later count of it."""
     old = defaultdict(list)
     for line in existing:
         old[_group(line)].append(line)
     incoming = defaultdict(list)
     for line in new:
         incoming[_group(line)].append(line)
-    stats = {"added": 0, "replaced": 0, "kept_complete": 0}
+    stats = {"added": 0, "replaced": 0, "frozen": 0}
     for g, lines in incoming.items():
         if g not in old:
             stats["added"] += 1
             old[g] = lines
-        elif lines[0]["coverage"] == "partial" and any(l["coverage"] == "complete" for l in old[g]):
-            stats["kept_complete"] += 1
+        elif any(l["coverage"] == "complete" for l in old[g]):
+            stats["frozen"] += 1
         else:
             stats["replaced"] += 1
             old[g] = lines
     merged = [l for g in sorted(old) for l in sorted(old[g], key=lambda l: l["candidate"])]
     return merged, stats
+
+
+def frozen_weeks(lines: list[dict], roster: str, backend: str) -> set[str]:
+    return {l["week_start"] for l in lines if l["coverage"] == "complete" and l["roster"] == roster
+            and l["backend"] == backend and l["method"] == METHOD}
 
 
 def write_history(path: str, lines: list[dict]):
@@ -210,18 +230,77 @@ def write_history(path: str, lines: list[dict]):
 
 def update(history: str, labels_doc: dict | list, videos: list[dict], *, as_of: datetime, window_start: datetime,
            roster: str | None = None, backend: str | None = None, run: str | None = None,
-           commit: str | None = None) -> dict:
+           commit: str | None = None, **extra) -> dict:
     import stance as st
     doc = labels_doc if isinstance(labels_doc, dict) else {"labels": labels_doc}
     roster = roster or doc.get("_candidates") or "2027"
     backend = backend or doc.get("_backend") or "lexicon"
     names = [c.name for c in st.roster(roster)]
     new = weekly_totals(doc.get("labels", []), videos, names, as_of=as_of, window_start=window_start,
-                        roster=roster, backend=backend, run=run, commit=commit)
+                        roster=roster, backend=backend, run=run, commit=commit, **extra)
     merged, stats = merge(read_history(history), new)
     write_history(history, merged)
     weeks = sorted({l["week_start"]: l["coverage"] for l in new}.items())
     return {**stats, "weeks": weeks, "lines": len(merged)}
+
+
+def weeks_to_collect(history: list[dict], as_of: datetime, weeks_back: int | None, roster: str,
+                     backend: str) -> list[datetime]:
+    """Week starts this run collects: the current week, plus finished weeks — the last `weeks_back`
+    of them, or by default every finished week since the newest frozen one (at most
+    MAX_CATCH_UP, so missed daily runs heal themselves; just last week when nothing is frozen yet).
+    Frozen weeks are always skipped."""
+    current = week_start(as_of)
+    frozen = frozen_weeks(history, roster, backend)
+    if weeks_back is not None:
+        back = weeks_back
+    elif frozen:
+        newest = datetime.combine(datetime.fromisoformat(max(frozen)).date(), time(0), tzinfo=PARIS)
+        back = min(max(round((current - newest).days / 7) - 1, 0), MAX_CATCH_UP)
+    else:
+        back = 1
+    finished = [week_start(current - timedelta(days=7 * k) + timedelta(hours=12)) for k in range(back, 0, -1)]
+    return [w for w in finished if w.date().isoformat() not in frozen] + [current]
+
+
+def collect(history: str = DEFAULT_HISTORY, *, weeks_back: int | None = None, roster: str = "2027",
+            backend: str = "lexicon", max_pages: int = 20, per_channel: int = 5000,
+            as_of: datetime | None = None, log=lambda m: print(m, file=sys.stderr)) -> dict:
+    """Collect the weeks `weeks_to_collect` picks from the YouTube API and add them to `history`."""
+    import run_ranker as rr
+    import stance as st
+    from candidate_ranker import CandidateRanker
+    as_of = as_of or datetime.now(timezone.utc)
+    weeks = weeks_to_collect(read_history(history), as_of, weeks_back, roster, backend)
+    window_start = weeks[0] - timedelta(days=VIDEO_LOOKBACK_DAYS)
+    log(f"weeks: {', '.join(w.date().isoformat() for w in weeks)} (videos from {window_start.date()}, "
+        f"comments from {weeks[0].date()})")
+    cands = st.roster(roster)
+    ranker = CandidateRanker(cands)
+    videos, capped = [], []
+    for handle, expected in rr.CHANNELS.items():
+        resolved = rr.resolve_channel(handle, expected)
+        if not resolved:
+            continue
+        title, playlist = resolved
+        ids, complete = rr.video_ids_since(playlist, window_start, per_channel)
+        got = [v for v in rr.fetch_videos(ids) if v["snippet"].get("channelId") not in rr.EXCLUDED_CHANNEL_IDS]
+        videos += got
+        if not complete:
+            capped.append(title)
+        log(f"  {handle:<20} {len(got):5} videos{'' if complete else '  (cap reached)'}")
+    about = [v["id"] for v in videos if ranker.attribution(v["snippet"])]
+    truncated, disabled = [], []
+    comments = st.fetch_comments(about, max_pages, after=weeks[0], before=as_of,
+                                 incomplete=truncated, disabled=disabled)
+    log(f"  {len(comments)} comments on {len(about)} candidate videos"
+        f"{f', {len(truncated)} truncated by the page cap' if truncated else ''}"
+        f"{f', {len(disabled)} with comments disabled' if disabled else ''}")
+    clf = st.get_classifier(backend, candidates=cands)
+    labels = st.label_records(st.label_comments(videos, comments, clf, ranker))
+    return update(history, {"_candidates": roster, "_backend": clf.name, "labels": labels}, videos,
+                  as_of=as_of, window_start=window_start, commit=_git_commit(), weeks=weeks,
+                  truncated_videos=truncated, capped_channels=capped)
 
 
 def _git_commit() -> str | None:
@@ -243,26 +322,44 @@ def _aware(value: str) -> datetime:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Weekly per-candidate stance totals, kept as history (#32)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    u = sub.add_parser("update", help="add this run's weeks to the history file")
+    c = sub.add_parser("collect", help="collect from the YouTube API: freeze finished weeks, refresh this week")
+    c.add_argument("--weeks", type=int, metavar="N",
+                   help="also collect the last N finished weeks (one-time backfill); default: last week if not frozen")
+    c.add_argument("--history", default=DEFAULT_HISTORY)
+    c.add_argument("--candidates", choices=("2027", "2022"), default="2027")
+    c.add_argument("--backend", choices=("lexicon", "nli"), default="lexicon")
+    c.add_argument("--max-pages", type=int, default=20, help="comment pages (100 each) per video, newest first")
+    c.add_argument("--per-channel", type=int, default=5000, help="safety cap on videos per channel")
+    u = sub.add_parser("update", help="add weeks from saved labels and videos (no API calls)")
     u.add_argument("--labels", required=True, help="stance.py classify --labels-out output")
     u.add_argument("--videos", required=True, help="the videos.json the labels were computed on")
     u.add_argument("--as-of", type=_aware, required=True, help="collection time (weeks ending later are partial)")
     u.add_argument("--window-start", type=_aware, required=True, help="start of the collection's video window")
-    u.add_argument("--history", default=os.path.join("history", "stance_weekly.jsonl"))
+    u.add_argument("--history", default=DEFAULT_HISTORY)
     u.add_argument("--run", help="run folder name, recorded on each line")
     args = ap.parse_args(argv)
-    labels = json.load(open(args.labels, encoding="utf-8"))
-    vdoc = json.load(open(args.videos, encoding="utf-8"))
-    videos = vdoc["videos"] if isinstance(vdoc, dict) else vdoc
     try:
-        res = update(args.history, labels, videos, as_of=args.as_of, window_start=args.window_start,
-                     run=args.run, commit=_git_commit())
-    except ValueError as e:
+        if args.cmd == "collect":
+            if "YOUTUBE_API_KEY" not in os.environ:
+                print("error: set YOUTUBE_API_KEY first", file=sys.stderr)
+                return 2
+            if args.weeks is not None and args.weeks < 0:
+                print("error: --weeks must be 0 or more", file=sys.stderr)
+                return 2
+            res = collect(args.history, weeks_back=args.weeks, roster=args.candidates, backend=args.backend,
+                          max_pages=args.max_pages, per_channel=args.per_channel)
+        else:
+            labels = json.load(open(args.labels, encoding="utf-8"))
+            vdoc = json.load(open(args.videos, encoding="utf-8"))
+            videos = vdoc["videos"] if isinstance(vdoc, dict) else vdoc
+            res = update(args.history, labels, videos, as_of=args.as_of, window_start=args.window_start,
+                         run=args.run, commit=_git_commit())
+    except (ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     weeks = ", ".join(f"{w} ({c})" for w, c in res["weeks"]) or "none"
     print(f"weeks: {weeks}; {res['added']} added, {res['replaced']} replaced, "
-          f"{res['kept_complete']} complete kept over a partial recount → {args.history}", file=sys.stderr)
+          f"{res['frozen']} already frozen → {args.history}", file=sys.stderr)
     return 0
 
 
