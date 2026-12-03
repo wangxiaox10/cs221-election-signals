@@ -105,7 +105,7 @@ jobs:
           python stance.py fetch --videos "$RUNNER_TEMP/2022-videos.json" --candidates 2022 \
             --before 2022-04-08T22:00:00Z --max-pages 20 --out "$RUNNER_TEMP/2022-comments.json"
           python backtest_report.py --videos "$RUNNER_TEMP/2022-videos.json" --comments "$RUNNER_TEMP/2022-comments.json" \
-            --out backtests/pres2022.json
+            --polls polls_2022.json --out backtests/pres2022.json
           python - <<'PY'
           import json
           from pathlib import Path

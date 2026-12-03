@@ -341,6 +341,10 @@ MESSAGES: dict[str, dict[str, str]] = {
                       'Exploratory<br><span class="sub">YouTube score</span>', '探索性<br><span class="sub">YouTube 评分</span>'),
 
     # ------------------------------------------------------------------ historical tab
+    "method.polls": _m("Sondages seuls", "Polls only", "仅民调"),
+    "method.combined": _m("Estimation du direct", "Live estimate", "实时模型估计"),
+    "method.combined_attention": _m("Estimation du direct, attention seule", "Live estimate, attention only",
+                                    "实时模型估计（仅关注度）"),
     "method.uniform": _m("Parts égales", "Equal shares", "平均分配"),
     "method.attention": _m("Attention YouTube", "YouTube attention", "YouTube 关注度"),
     "method.attention_stance": _m("Attention × soutien", "Attention × support", "关注度 × 支持度"),
@@ -403,9 +407,11 @@ MESSAGES: dict[str, dict[str, str]] = {
     "hist.tip.official": _m("Officiel {v} (rang {r})", "Official {v} (rank {r})", "官方 {v}（第 {r} 名）"),
     "hist.table.h": _m("Candidat par candidat", "Candidate by candidate", "逐位候选人"),
     "hist.table.sub": _m(
-        "Erreur = estimation − officiel, en points. Δ soutien = effet du soutien des commentateurs par rapport à l'attention seule.",
-        "Error = estimate − official, in points. Δ support = effect of commenter support compared with attention alone.",
-        "误差 = 估计值 − 官方值（百分点）。Δ 支持度 = 相对于仅用关注度，评论者支持度带来的影响。"),
+        "Erreur = estimation − officiel, en points. Δ soutien = effet du soutien des commentateurs par rapport à "
+        "l'attention seule (estimation du direct quand elle est disponible).",
+        "Error = estimate − official, in points. Δ support = effect of commenter support compared with attention "
+        "alone (on the live estimate when available).",
+        "误差 = 估计值 − 官方值（百分点）。Δ 支持度 = 相对于仅用关注度，评论者支持度带来的影响（有实时模型估计时以其为准）。"),
     "hist.col.official": _m("Officiel", "Official", "官方"),
     "hist.col.rank": _m("Rang", "Rank", "排名"),
     "hist.col.delta": _m("Δ soutien", "Δ support", "Δ 支持度"),
@@ -414,6 +420,16 @@ MESSAGES: dict[str, dict[str, str]] = {
     "hist.stance_effect": _m("Effet du soutien des commentateurs : erreur moyenne {a} → {b} ({dir} de {d}).",
                              "Effect of commenter support: mean error {a} → {b} ({dir} of {d}).",
                              "评论者支持度的影响：平均误差 {a} → {b}（{dir} {d}）。"),
+    "hist.vs_polls": _m(
+        "<b>Face aux sondages seuls :</b> erreur moyenne {p} (sondages) contre {c} (estimation du direct). Ajouter "
+        "YouTube : {dir} ({d}).",
+        "<b>Against polls alone:</b> mean error {p} (polls) vs {c} (live estimate). Adding YouTube: {dir} ({d}).",
+        "<b>与仅用民调相比：</b>平均误差 {p}（民调）对 {c}（实时模型估计）。加入 YouTube：{dir}（{d}）。"),
+    "hist.combined_effect": _m(
+        "<b>Ce qu'ajoute l'analyse des commentaires :</b> erreur moyenne de l'estimation du direct {a} sans le "
+        "soutien, {b} avec : {dir} ({d}).",
+        "<b>What comment analysis adds:</b> live estimate mean error {a} without support, {b} with it: {dir} ({d}).",
+        "<b>评论分析带来的作用：</b>实时模型估计的平均误差不含支持度为 {a}，含支持度为 {b}：{dir}（{d}）。"),
     "hist.dir.better": _m("amélioration", "improvement", "改善"),
     "hist.dir.worse": _m("dégradation", "worsening", "变差"),
     "hist.dir.same": _m("sans changement", "no change", "无变化"),
@@ -449,17 +465,41 @@ MESSAGES: dict[str, dict[str, str]] = {
         "<b>评论者支持度。</b>使用截止前发布的评论，之后被编辑过的评论排除。分类器 {backend}；每位评论者对每位候选人计一个"
         "观点（取其多数评论的立场）。"),
     "hist.how.shares": _m(
-        "<b>Des scores aux parts.</b> Attention seule : part d'attention. Combinée : attention<sup>α</sup> × (soutien "
-        "ramené vers la moyenne ÷ soutien moyen)<sup>β</sup> avec α = {alpha}, β = {beta} et {prior} "
-        "pseudo-commentateurs. Les deux sont renormalisées à 100 % sur les candidats officiels ; un candidat sans "
-        "vidéo garde 0.",
-        "<b>From scores to shares.</b> Attention only: the attention share. Combined: attention<sup>α</sup> × (support "
-        "shrunk towards the mean ÷ mean support)<sup>β</sup> with α = {alpha}, β = {beta} and {prior} "
-        "pseudo-commenters. Both are renormalised to 100% over the official candidates; a candidate without videos "
-        "keeps 0.",
-        "<b>从评分到份额。</b>仅关注度：即关注度份额。组合：关注度<sup>α</sup> × （向均值收缩的支持度 ÷ 平均支持度）"
-        "<sup>β</sup>，其中 α = {alpha}，β = {beta}，伪评论者 {prior} 位。两者都在正式候选人上重新归一化为 100%；没有视频的"
-        "候选人份额为 0。"),
+        "<b>Méthodes YouTube seules (sans sondage).</b> Attention YouTube : part d'attention. Attention × soutien : "
+        "attention<sup>α</sup> × (soutien ramené vers la moyenne ÷ soutien moyen)<sup>β</sup> avec α = {alpha}, "
+        "β = {beta} fixés à l'avance et {prior} pseudo-commentateurs. Toutes les méthodes sont renormalisées à 100 % "
+        "sur les candidats officiels ; un candidat sans vidéo garde 0.",
+        "<b>YouTube-only methods (no polls).</b> YouTube attention: the attention share. Attention × support: "
+        "attention<sup>α</sup> × (support shrunk towards the mean ÷ mean support)<sup>β</sup> with α = {alpha}, "
+        "β = {beta} fixed in advance and {prior} pseudo-commenters. Every method is renormalised to 100% over the "
+        "official candidates; a candidate without videos keeps 0.",
+        "<b>仅 YouTube 的方法（不用民调）。</b>YouTube 关注度：即关注度份额。关注度 × 支持度：关注度<sup>α</sup> × "
+        "（向均值收缩的支持度 ÷ 平均支持度）<sup>β</sup>，其中 α = {alpha}、β = {beta} 预先固定，伪评论者 {prior} 位。"
+        "所有方法都在正式候选人上重新归一化为 100%；没有视频的候选人份额为 0。"),
+    "hist.how.polls_baseline": _m(
+        "<b>Sondages seuls (référence).</b> Moyenne pondérée de {n} sondages du premier tour dont la publication est "
+        "datée au plus tard la veille du seuil, avec un terrain dans la semaine précédente (état au {as_of}, {file}) : mêmes candidats dans chaque "
+        "sondage, dernier sondage par institut, poids selon l'ancienneté et la taille de l'échantillon. Sont exclus "
+        "les sondages du 8 avril (sans heure de publication) et ceux sans date de publication connue.",
+        "<b>Polls only (baseline).</b> Weighted average of {n} first-round polls with a recorded publication date "
+        "by the day before the cutoff, with fieldwork in the preceding week (as of {as_of}, {file}): the same candidates in every poll, the "
+        "latest poll per institute, weighted by age and sample size. Polls from 8 April (no publication time) and "
+        "polls without a recorded publication date are left out.",
+        "<b>仅民调（基准）。</b>有记录的发布日期不晚于截止前一天、实地调查在此前一周内的 {n} 份第一轮民调的加权平均（截至 {as_of}，{file}）："
+        "每份民调候选人相同，每家机构取最新一份，按时效和样本量加权。4月8日的民调（无发布时间）以及没有记录发布日期的民调均被排除。"),
+    "hist.how.combined": _m(
+        "<b>L'estimation du direct, rejouée.</b> Même formule que l'onglet en direct : attention<sup>α</sup> × "
+        "(soutien ramené vers la moyenne ÷ soutien moyen)<sup>β</sup>, avec α et β ajustés sur ces sondages "
+        "antérieurs au seuil (α = {alpha}, β = {beta}, {n} candidats sondés ayant des vidéos), puis ramenée à "
+        "l'échelle des sondages. La variante « attention seule » refait l'ajustement avec β = 0 (α = {alpha0}) : "
+        "l'écart entre les deux mesure l'apport des commentaires.",
+        "<b>The live estimate, replayed.</b> Same formula as the live tab: attention<sup>α</sup> × (support shrunk "
+        "towards the mean ÷ mean support)<sup>β</sup>, with α and β fitted on these pre-cutoff polls (α = {alpha}, "
+        "β = {beta}, {n} polled candidates with videos), then scaled to the polls. The \"attention only\" variant "
+        "refits with β = 0 (α = {alpha0}): the gap between the two is what the comments add.",
+        "<b>重放实时模型估计。</b>公式与实时标签页相同：关注度<sup>α</sup> × （向均值收缩的支持度 ÷ 平均支持度）"
+        "<sup>β</sup>，α 和 β 用这些截止前的民调拟合（α = {alpha}，β = {beta}，{n} 位有视频的受访候选人），再换算到民调"
+        "的尺度。“仅关注度”版本以 β = 0 重新拟合（α = {alpha0}）：两者之差即评论带来的作用。"),
     "hist.how.fit": _m("<b>Ajustement ou test ?</b> {text}", "<b>Fit or test?</b> {text}", "<b>拟合还是检验？</b>{text}"),
     "hist.fit.false": _m("Paramètres fixés à l'avance : test rétrospectif, aucun réglage sur le résultat.",
                          "Parameters fixed in advance: a retrospective test, with no tuning on the result.",
@@ -481,8 +521,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "off, 2022 candidate list, comparison with the official result rather than polls.{polls}",
         "<b>与实时仪表板的区别。</b>覆盖面 = 截止前的评论数（而非观看数），不计互动，使用 2022 年候选人名单，与官方结果而非"
         "民调比较。{polls}"),
-    "hist.how.polls_yes": _m(" Les sondages ne sont qu'une référence séparée.", " Polls are only a separate reference.",
-                             "民调仅作为单独参考。"),
+    "hist.how.polls_yes": _m(
+        " Les sondages antérieurs au seuil servent de référence et calibrent l'estimation, comme ceux de 2027 dans "
+        "l'onglet en direct ; le résultat officiel ne sert qu'à noter.",
+        " Polls from before the cutoff are the baseline and calibrate the estimate, as 2027 polls do on the live tab; "
+        "the official result is only used for scoring.",
+        "截止前的民调作为基准并用于校准估计，与实时标签页中 2027 年民调的作用相同；官方结果只用于评分。"),
     "hist.how.polls_no": _m(" Aucun sondage n'est utilisé.", " No polls are used.", "未使用任何民调。"),
 
     # ------------------------------------------------------------------ sentences the pipeline writes in French
@@ -516,6 +560,18 @@ MESSAGES: dict[str, dict[str, str]] = {
                                       "未采集评论（stance.py fetch --before）"),
     "data.no_position": _m("aucun commentateur n'a pris position dans la fenêtre",
                            "no commenter took a position in the window", "窗口内没有评论者表态"),
+    "data.no_polls": _m("aucun sondage antérieur au seuil fourni (--polls)", "no pre-cutoff polls supplied (--polls)",
+                        "未提供截止前的民调（--polls）"),
+    "data.polls_incomplete": _m("sondages incomplets : {names} absent(s)", "incomplete polls: {names} missing",
+                                "民调不完整：缺少 {names}"),
+    "data.not_calibrated": _m(
+        "moins de {min} candidats sondés ont des vidéos ({n}) : α et β ne peuvent pas être ajustés sur les sondages",
+        "fewer than {min} polled candidates have videos ({n}): α and β can't be fitted on the polls",
+        "有视频的受访候选人少于 {min} 位（{n} 位）：无法用民调拟合 α 和 β"),
+    "data.report_predates_replay": _m(
+        "rapport enregistré avant l'estimation du direct (relancer backtest_report.py)",
+        "report saved before the live estimate was added (re-run backtest_report.py)",
+        "报告保存于加入实时模型估计之前（请重新运行 backtest_report.py）"),
     "data.fit_note": _m(
         "Aucun paramètre n'est choisi avec le résultat de 2022 : c'est un test rétrospectif, pas un ajustement.",
         "No parameter is chosen using the 2022 result: this is a retrospective test, not a fit.",

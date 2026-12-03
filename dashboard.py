@@ -358,7 +358,11 @@ function callsTable(s, id){
 
 
 HIST_JS = r'''// ---------------------------------------------------------------- historical backtests (saved aggregates)
-const METHOD_SLOT = {uniform: 'var(--sx)', attention: 'var(--s0)', attention_stance: 'var(--s1)'};
+const METHOD_SLOT = {polls: 'var(--s2)', combined: 'var(--s1)', combined_attention: 'var(--s6)',
+                     uniform: 'var(--sx)', attention: 'var(--s0)', attention_stance: 'var(--s3)'};
+// #12: the replayed live model and the polls-only baseline first, then the YouTube-only methods
+const METHOD_ORDER = ['polls', 'combined', 'combined_attention', 'uniform', 'attention', 'attention_stance'];
+const POLL_METHODS = ['polls', 'combined', 'combined_attention'];
 const mlabel = (m) => I18N.messages['method.' + m] ? t('method.' + m) : m;
 function election(E){       // a known election's label, unit and source in the selected language; others as saved
   const k = E.key && I18N.messages[`election.${E.key}.label`] ? `election.${E.key}.` : null;
@@ -376,11 +380,14 @@ function renderHist(B, w){
   const U = W.unavailable || {};
   if (Object.keys(U).length) host.appendChild($(`<div class="banner" id="hist-unavailable">${t('hist.unavailable')}<ul style="margin:4px 0 0 18px;padding:0">${Object.entries(U).map(([k,v])=>`<li>${esc(mlabel(k))} — ${esc(tdata(v))}</li>`).join('')}</ul></div>`));
   const Mt = W.methods || {}, names = Object.keys(W.official).sort((a,b)=>W.official[b]-W.official[a]);
+  // poll-based methods appear once a report knows about them (scored or unavailable); older reports skip them
+  const listed = METHOD_ORDER.filter(m => !POLL_METHODS.includes(m) || Mt[m] || U[m]);
+  const legacyPolls = !Mt.polls && W.poll_reference ? W.poll_reference : null;
   const tiles = $(`<div class="tiles"></div>`); host.appendChild(tiles);
   const add = (k, v, n, id) => tiles.appendChild($(`<div class="tile"${id?` id="${id}"`:''}><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n||''}</div></div>`));
-  ['uniform','attention','attention_stance'].forEach(m => add(t('hist.tile.mae', {m: esc(mlabel(m))}), Mt[m] ? upts(Mt[m].mae) : '—',
+  listed.forEach(m => add(t('hist.tile.mae', {m: esc(mlabel(m))}), Mt[m] ? upts(Mt[m].mae) : '—',
     Mt[m] ? (Mt[m].spearman == null ? t('hist.tile.order_na') : t('hist.tile.spearman', {v: fmt(Mt[m].spearman,2)})) : t('hist.tile.unavailable'), `mae-${m}`));
-  if (W.poll_reference) add(t('hist.tile.polls'), upts(W.poll_reference.mae), t('hist.tile.polls_n'), 'mae-polls');
+  if (legacyPolls) add(t('hist.tile.polls'), upts(legacyPolls.mae), t('hist.tile.polls_n'), 'mae-polls');
   const CV = W.coverage;
   if (CV) {
     const gaps = CV.collection_gaps || [], nov = CV.candidates_without_videos || [];
@@ -389,7 +396,8 @@ function renderHist(B, w){
   }
   const chart = $(`<div class="card" id="hist-chart"><h2>${t('hist.chart.h')}</h2><p class="sub">${t('hist.chart.sub', {n: names.length})}</p><div class="chart"></div></div>`);
   host.appendChild(chart);
-  const shown = ['attention','attention_stance'].filter(m=>Mt[m]);
+  const primary = POLL_METHODS.filter(m=>Mt[m]);
+  const shown = primary.length ? primary : ['attention','attention_stance'].filter(m=>Mt[m]);
   function drawHist(){
     const h = chart.querySelector('.chart'); h.innerHTML = '';
     h.appendChild($(`<div class="legend"><span><i style="background:var(--text-primary)"></i>${t('hist.legend.official')}</span>${shown.map(m=>`<span><i style="background:${METHOD_SLOT[m]}"></i>${esc(mlabel(m))}</span>`).join('')}<span><i style="background:var(--sx)"></i>${t('hist.legend.uniform', {v: pct(100/names.length)})}</span></div>`));
@@ -400,29 +408,44 @@ function renderHist(B, w){
     names.forEach((n,i)=>{ const cy = T + i*rowH + rowH/2;
       txt(svg, L-8, cy+4, n, {'text-anchor':'end', class:'lbl'});
       el('line',{x1:x(W.official[n]),x2:x(W.official[n]),y1:cy-8,y2:cy+8,stroke:'var(--text-primary)','stroke-width':2.5},svg);
-      shown.forEach((m,k)=> el('circle',{cx:x(Mt[m].shares[n]),cy:cy+(k?3:-3),r:5,fill:METHOD_SLOT[m],stroke:'var(--surface-1)','stroke-width':1.5},svg));
+      shown.forEach((m,k)=> el('circle',{cx:x(Mt[m].shares[n]),cy:cy+(k-(shown.length-1)/2)*4,r:5,fill:METHOD_SLOT[m],stroke:'var(--surface-1)','stroke-width':1.5},svg));
       const hit = el('rect',{x:0,y:cy-rowH/2,width:Wd,height:rowH,fill:'transparent'},svg);
       hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(n)}</b>${t('hist.tip.official', {v: pct(W.official[n]), r: W.official_ranks[n]})}${shown.map(m=>`<br>${esc(mlabel(m))} ${pct(Mt[m].shares[n])} (${spts(Mt[m].errors[n])})`).join('')}`));
       hit.addEventListener('mouseleave',hideTip); });
   }
   const tbl = $(`<div class="card" id="hist-table"><h2>${t('hist.table.h')}</h2><p class="sub">${t('hist.table.sub')}</p><div class="scroll"></div></div>`);
   host.appendChild(tbl);
-  const AS = Mt.attention_stance, P = W.poll_reference;
+  const AS = Mt.attention_stance, P = legacyPolls;
+  const DS = Mt.combined && Mt.combined.stance_effect ? Mt.combined : AS;      // Δ support: live model when there
   const cellM = (m, n) => Mt[m] ? `<td class="num">${pct(Mt[m].shares[n])}</td><td class="num">${spts(Mt[m].errors[n])}</td>` : `<td class="num">—</td><td class="num">—</td>`;
-  tbl.querySelector('.scroll').innerHTML = `<table><thead><tr><th>${t('col.candidate')}</th><th class="num">${t('hist.col.official')}</th><th class="num">${t('hist.col.rank')}</th>${['uniform','attention','attention_stance'].map(m=>`<th class="num" colspan="2">${esc(mlabel(m))}</th>`).join('')}<th class="num">${t('hist.col.delta')}</th>${P?`<th class="num">${t('hist.col.polls')}</th>`:''}</tr></thead><tbody>${
-    names.map(n=>`<tr data-candidate="${esc(n)}"><td>${esc(n)}</td><td class="num"><b>${pct(W.official[n])}</b></td><td class="num">${W.official_ranks[n]}</td>${['uniform','attention','attention_stance'].map(m=>cellM(m,n)).join('')}<td class="num">${AS ? spts(AS.stance_effect[n]) : '—'}</td>${P?`<td class="num">${pct(P.shares[n])}</td>`:''}</tr>`).join('')
-  }</tbody><tfoot><tr><td><b>${t('hist.col.mean')}</b></td><td></td><td></td>${['uniform','attention','attention_stance'].map(m=>`<td></td><td class="num"><b>${Mt[m] ? upts(Mt[m].mae) : '—'}</b></td>`).join('')}<td></td>${P?`<td class="num">${upts(P.mae)}</td>`:''}</tr></tfoot></table>`;
+  tbl.querySelector('.scroll').innerHTML = `<table><thead><tr><th>${t('col.candidate')}</th><th class="num">${t('hist.col.official')}</th><th class="num">${t('hist.col.rank')}</th>${listed.map(m=>`<th class="num" colspan="2">${esc(mlabel(m))}</th>`).join('')}<th class="num">${t('hist.col.delta')}</th>${P?`<th class="num">${t('hist.col.polls')}</th>`:''}</tr></thead><tbody>${
+    names.map(n=>`<tr data-candidate="${esc(n)}"><td>${esc(n)}</td><td class="num"><b>${pct(W.official[n])}</b></td><td class="num">${W.official_ranks[n]}</td>${listed.map(m=>cellM(m,n)).join('')}<td class="num">${DS ? spts(DS.stance_effect[n]) : '—'}</td>${P?`<td class="num">${pct(P.shares[n])}</td>`:''}</tr>`).join('')
+  }</tbody><tfoot><tr><td><b>${t('hist.col.mean')}</b></td><td></td><td></td>${listed.map(m=>`<td></td><td class="num"><b>${Mt[m] ? upts(Mt[m].mae) : '—'}</b></td>`).join('')}<td></td>${P?`<td class="num">${upts(P.mae)}</td>`:''}</tr></tfoot></table>`;
+  const dir = d => t(d <= -0.05 ? 'hist.dir.better' : d >= 0.05 ? 'hist.dir.worse' : 'hist.dir.same');   // shown to 0.1 pt
+  if (Mt.polls && Mt.combined) {
+    const d = Mt.combined.mae - Mt.polls.mae;
+    tbl.appendChild($(`<p class="sub" id="vs-polls" style="margin-top:6px">${t('hist.vs_polls', {p: fmt(Mt.polls.mae), c: upts(Mt.combined.mae), dir: dir(d), d: upts(Math.abs(d))})}</p>`));
+  }
+  if (Mt.combined && Mt.combined_attention) {
+    const d = Mt.combined.mae - Mt.combined_attention.mae;
+    tbl.appendChild($(`<p class="sub" id="combined-effect" style="margin-top:6px">${t('hist.combined_effect', {a: fmt(Mt.combined_attention.mae), b: upts(Mt.combined.mae), dir: dir(d), d: upts(Math.abs(d))})}</p>`));
+  }
   if (Mt.attention && AS) {
     const d = AS.mae - Mt.attention.mae;
     tbl.appendChild($(`<p class="sub" id="stance-effect" style="margin-top:6px">${t('hist.stance_effect', {a: fmt(Mt.attention.mae), b: upts(AS.mae), dir: t(d < 0 ? 'hist.dir.better' : d > 0 ? 'hist.dir.worse' : 'hist.dir.same'), d: upts(Math.abs(d))})}</p>`));
   }
   const Pm = B.parameters || {}, I = B.inputs || {};
   const fit = Pm.fit === false ? (Pm.fit_note ? esc(tdata(Pm.fit_note)) : t('hist.fit.false')) : Pm.fit === true ? t('hist.fit.true') : t('hist.fit.none');
+  const PI = I.polls && typeof I.polls === 'object' ? I.polls : null;
+  const CF = (Mt.combined || {}).fit, AF = (Mt.combined_attention || {}).fit;
+  const pollsLi = PI && (Mt.polls || U.polls) ? `<li id="hist-how-polls">${t('hist.how.polls_baseline', {n: int(PI.n_polls || 0), as_of: esc(day(PI.as_of || '')), file: `<code>${esc(PI.file || '')}</code>`})}</li>` : '';
+  const combinedLi = CF || AF ? `<li id="hist-how-combined">${t('hist.how.combined', {alpha: esc(CF ? fmtNum(CF.alpha) : '—'), beta: esc(CF ? fmtNum(CF.beta) : '—'), n: int((CF || AF).n_fit), alpha0: esc(AF ? fmtNum(AF.alpha) : '—')})}</li>` : '';
   host.appendChild($(`<div class="card how" id="hist-how"><h2>${t('hist.how.h')}</h2><ul>
     <li>${t('hist.how.window', {start: esc(dt(W.start)), cutoff: esc(dt(W.cutoff))})}</li>
     <li>${t('hist.how.attribution')}</li>
     <li>${t('hist.how.attention')}</li>
     <li>${t('hist.how.stance', {backend: esc(I.stance_backend || '—')})}</li>
+    ${pollsLi}${combinedLi}
     <li>${t('hist.how.shares', {alpha: esc(fmtNum(Pm.alpha ?? 1)), beta: esc(fmtNum(Pm.beta ?? 1)), prior: esc(fmtNum(Pm.prior_strength ?? 20))})}</li>
     <li>${t('hist.how.fit', {text: fit})}</li>
     <li>${t('hist.how.one')}</li>
