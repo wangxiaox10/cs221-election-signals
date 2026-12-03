@@ -74,7 +74,7 @@ The dashboard opens in **English**. The switch at the top right changes every pa
 
 The public site is **https://election.xiaowang.dev**: a Cloudflare Worker (`wrangler.jsonc`) that serves static files, plus a small API for the weekly digest signup (`worker/`, see below). The apex site at `xiaowang.dev` is untouched. Visitors see both tabs without signing in.
 
-**What gets published.** `publish.py` validates a pipeline run and writes the only five files that go online: `index.html` (the dashboard, with the digest signup form), `404.html`, `privacy.html` (the digest privacy note), `release.json` (status, data cutoff, window states, commit) and `_headers` (a strict Content-Security-Policy and no-referrer). The policy allows no third-party request: fetches and form posts may only go to the site itself.
+**What gets published.** `publish.py` validates a pipeline run and writes the only five files that go online: `index.html` (the dashboard, with the digest signup form), `404.html`, `privacy.html` (the digest privacy note), `release.json` (status, data cutoff, window states, commit) and `_headers` (a strict Content-Security-Policy and `Referrer-Policy: same-origin`). The referrer policy is `same-origin` rather than `no-referrer` because under `no-referrer` browsers send `Origin: null` on the signup form's request, and the Worker refuses that. The policy allows no third-party request: fetches and form posts may only go to the site itself.
 
 It refuses to publish in these cases, and the last good dashboard stays online:
 - the run failed;

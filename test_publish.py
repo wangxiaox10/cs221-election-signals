@@ -1,6 +1,7 @@
 """Tests for publish.py (#13): what may reach the public site, and when."""
 import io
 import json
+import re
 import os
 import shutil
 import tempfile
@@ -65,6 +66,10 @@ def test_ready_site_has_only_the_approved_files():
     assert directives["form-action"] == ["'self'"] and directives["connect-src"] == ["'self'"]
     assert directives["default-src"] == ["'none'"] and directives["img-src"] == ["data:"]
     assert not any(v.startswith(("http", "*")) or v == "https:" for vals in directives.values() for v in vals), csp
+    # same-origin, never no-referrer: under no-referrer browsers send `Origin: null` on the signup POST,
+    # and the Worker refuses it (worker/test/signup.test.mjs). Nothing leaves the site either way.
+    site = headers.split("/release.json", 1)[0]
+    assert re.findall(r"^\s+Referrer-Policy: (.+)$", site, re.M) == ["same-origin"]
     html = (out / "index.html").read_text(encoding="utf-8")
     assert '<form id="signup-form" method="post" action="/api/subscribe">' in html
     privacy = (out / "privacy.html").read_text(encoding="utf-8")
