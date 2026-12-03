@@ -385,9 +385,46 @@ The YouTube API Services [Developer Policies](https://developers.google.com/yout
 - Every write removes lines collected 4 weeks (28 days) or more before the current collection (`trend_history.KEEP_DAYS`).
 - The workflow artifact holding the file expires after 2 days (`ARTIFACT_DAYS`, `retention-days: 2`), so no stored copy is older than 30 days.
 - `history/` is git-ignored, and the workflow can't push, so no copy survives in git history.
+- The direction calls (`history/predictions.jsonl`, #34) travel in the same artifact, and each call is removed 4 weeks after it was made.
+- The published page embeds the weekly totals and calls, so the Dashboard workflow keeps each published site as a rollback artifact for 2 days only.
 - If the daily run stops for more than 2 days, the history expires and the next run starts a new one. Collecting a week again then counts as the refresh the terms allow.
 
 **What this means for trends:** a trend spans about the last four finished weeks plus the current one, not the whole campaign. #33 and #34 should plan their charts and direction calls around that window. Any page that shows these numbers needs the "not from YouTube" disclosure (III.E.4.h). Revisit this decision only after a policy review or explicit permission from YouTube.
+
+## Stance trends and direction calls on the dashboard (#34)
+
+The published dashboard is built **only from stored data**, so a deploy never calls the YouTube API. The data is the weekly totals and logged calls in `history/` and the polls in `polls_2027.csv`:
+
+```powershell
+python pipeline.py --from-history          # what the Dashboard workflow publishes
+python trends.py show                       # this week's calls and the track record, in the terminal
+```
+
+The page is in English by default, with French and Simplified Chinese one click away. Its text comes from the shared catalog in `i18n.py`.
+
+**What the "2027 outlook" tab shows in this mode:**
+- **Commenters per candidate:** the ranking by unique commenters over the last 1, 2 or 4 weeks (the *Period* selector), ending at the latest finished week. A commenter counts once per candidate and week. Only **complete** weeks count. A week in the range that was never collected, had collection gaps (`incomplete`) or is unverified (`dates_only`) is left out and named on the page.
+- **Who is going up, who is going down:** each candidate's change in shrunk support share between two **consecutive** complete weeks. It's up or down beyond ±3 points. With fewer than 20 commenters taking a side in either week, the data counts as insufficient. If last week, or the week before, isn't complete, the page says there's no call this week and which week blocks it, and shows the latest consecutive pair. Next to it are small weekly charts per candidate. The current week is shown as provisional, and a week that isn't complete breaks the line.
+- **Our calls vs the latest poll:** each Monday, when the week that just ended and the week before are both complete, `trends.py predict` logs that week's up/down/stable calls to `history/predictions.jsonl`. A call counts as public only from the first successful deploy that shows it: the Dashboard workflow records that time (`history/publications.jsonl`) after the deploy succeeds. Each set of calls is checked against the first poll whose fieldwork **starts after the day it went public** (Paris time). Until then the page says the calls go live with this update, and they can't be scored. It's compared with the same polling firm's previous poll with the same candidates, and a move counts beyond ±1 point. Two baselines are scored on the same calls:
+  - **stable:** nothing moves;
+  - **momentum:** the poll keeps moving the way it last moved.
+- **Retrospective check:** the same rule applied to every stored pair of consecutive complete weeks. It's labelled as computed after the fact and kept apart from the live record, because those calls weren't published in advance.
+- **"Not from YouTube":** the page says these figures are calculated by the project and are not from YouTube (Developer Policies III.E.4.h).
+
+**The rule is fixed in [TREND_RULE.md](TREND_RULE.md):** thresholds, poll matching and baselines. Changing it means a new rule version, and logged calls keep the version they were made with.
+
+**Storage:** the calls log travels with the weekly totals in the `stance-history` workflow artifact and is never committed. Each call is removed 4 weeks after it was made (see "Data retention"), so the live track record covers the last four weeks of calls.
+
+**Workflows:**
+- **Stance trends** merges the latest publication times, collects, runs `trends.py predict`, and saves the artifact.
+- A successful run triggers **Dashboard**. It downloads that run's artifact and any newer publication times, builds with `--from-history`, builds the weekly digest from the same summary, and deploys. After a successful deploy, it records when the calls on the page first went public and saves those times as a `call-publications` artifact (2 days) for the next collection. It also runs daily as a fallback, using the latest artifact.
+- **The digest** (`digest.py`, #29) reads the summary's explicit `ranking_metric` (`commenters` here) and `ranking_window`, so it labels the ranking as commenters and covers the same weeks as the page. Its artifact lives 2 days, like the other copies of the weekly totals.
+
+Neither workflow pushes to the repository. Publishing doesn't use `YOUTUBE_API_KEY`; only the manual 2022 backtest refresh does.
+
+**Order of operations:** run **Stance trends** by hand once with **weeks = 4**, then let the daily schedule run. The first live call is logged on the first Monday when the week that just ended and the week before are both complete. Until then the page says no call has been logged.
+
+The views-based page (attention from video views, calibration, vote estimate) is still built by `python pipeline.py` with a fresh collection, for local analysis.
 
 ## Exploratory YouTube score (attention × support)
 

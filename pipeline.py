@@ -5,6 +5,7 @@ pipeline.py — run the whole analysis with one command and get a dashboard.
     python pipeline.py --stance --open        # also fetch comments and add the support ranking
     python pipeline.py --stance --stance-backend nli --open   # same, with the zero-shot NLI classifier
     python pipeline.py --no-collect           # re-rank the latest collection without calling the API
+    python pipeline.py --from-history         # the published page, from the stored weekly totals only (#34)
 
 The dashboard has two tabs, the 2027 outlook and Historical Backtests, and a 7/14/30-day lookback
 selector. The Historical tab reads the saved report backtests/pres2022.json (backtest_report.py)
@@ -157,6 +158,12 @@ def main(argv=None) -> int:
     ap.add_argument("--keep-days", type=int, default=30,
                     help="delete run folders older than this many days, 0 to keep all (default 30)")
     ap.add_argument("--open", action="store_true", help="open the dashboard in the browser when done")
+    ap.add_argument("--from-history", action="store_true",
+                    help="build the dashboard from the stored weekly totals only (history/, #34): no API calls, "
+                         "commenter ranking, stance trends and direction calls; this is what the site publishes")
+    ap.add_argument("--history-dir", type=Path, default=ROOT / "history",
+                    help="with --from-history: folder holding stance_weekly.jsonl, predictions.jsonl and "
+                         "publications.jsonl (default: history/)")
     ap.add_argument("--backtest", type=Path, default=ROOT / "backtests" / "pres2022.json",
                     help="saved historical backtest for the Historical tab (default backtests/pres2022.json)")
     args = ap.parse_args(argv)
@@ -173,7 +180,10 @@ def main(argv=None) -> int:
     if "YOUTUBE_API_KEY" not in env and env_file.get("YOUTUBE_API_KEY"):
         env["YOUTUBE_API_KEY"] = env_file["YOUTUBE_API_KEY"]
     env["PYTHONIOENCODING"] = "utf-8"
-    collect = not (args.no_collect or args.videos)
+    if args.from_history and (args.videos or args.stance or args.polls):
+        print("--from-history builds from stored data only: drop --videos, --stance and --polls", file=sys.stderr)
+        return 2
+    collect = not (args.no_collect or args.videos or args.from_history)
     if (collect or args.stance) and not env.get("YOUTUBE_API_KEY"):
         print("YOUTUBE_API_KEY is not set. Set it in the environment or in a .env file next to pipeline.py\n"
               "(YOUTUBE_API_KEY=...), or run with --no-collect to re-rank existing data.", file=sys.stderr)
@@ -204,7 +214,9 @@ def main(argv=None) -> int:
 
     # 1. videos
     videos = run_dir / "videos.json"
-    if collect:
+    if args.from_history:
+        r.skip("collect", "building from the stored weekly totals (history/)")
+    elif collect:
         ok = r.step("collect", ["run_ranker.py", "--days", str(args.days), "--save", str(videos)])
     else:
         source = args.videos or latest_collection(args.runs_dir, run_dir)
@@ -217,7 +229,7 @@ def main(argv=None) -> int:
 
     # 2. polls
     polls = None
-    if ok:
+    if ok and not args.from_history:
         if args.polls:
             polls = run_dir / "polls.json"
             shutil.copy2(args.polls, polls)
@@ -243,7 +255,14 @@ def main(argv=None) -> int:
 
     # 4. rank + dashboard
     dashboard, summary_path = run_dir / "dashboard.html", run_dir / "summary.json"
-    if ok:
+    if ok and args.from_history:
+        trend_args = ["trends.py", "dashboard", "--html", str(dashboard), "--summary", str(summary_path),
+                      "--history", str(args.history_dir / "stance_weekly.jsonl"),
+                      "--log", str(args.history_dir / "predictions.jsonl")]
+        if args.backtest and Path(args.backtest).is_file():
+            trend_args += ["--backtest", str(args.backtest)]
+        ok = r.step("trends", trend_args)
+    elif ok:
         rank_args = ["run_ranker.py", "--load", str(videos), "--days", str(args.days),
                      "--html", str(dashboard), "--summary", str(summary_path)]
         if polls:
@@ -262,6 +281,7 @@ def main(argv=None) -> int:
                       "started_at": now.isoformat(timespec="seconds"),
                       "seconds": round(time.time() - started, 1), "steps": r.steps,
                       "collected": collect, "polls": bool(polls), "stance": bool(stance),
+                      "source": "history" if args.from_history else "collection",
                       "stance_backend": args.stance_backend if args.stance else None}
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
