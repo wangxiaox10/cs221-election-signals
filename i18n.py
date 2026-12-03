@@ -541,6 +541,7 @@ MESSAGES: dict[str, dict[str, str]] = {
     "tr.cov.dates_only": _m("collecte non vérifiée", "collection not verified", "采集未经核实"),
     "tr.cov.missing": _m("non collectée", "not collected", "未采集"),
     "tr.cov.partial": _m("en cours", "still running", "进行中"),
+    "tr.section": _m("Évolution hebdomadaire du soutien", "Weekly support trends", "每周支持度趋势"),
     "tr.generated": _m("Généré le {at} · à partir des totaux hebdomadaires enregistrés (aucune collecte à la publication)",
                        "Generated {at} · from the stored weekly totals (no collection when publishing)",
                        "生成于 {at} · 基于已存储的每周汇总（发布时不进行采集）"),
