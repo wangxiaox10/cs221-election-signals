@@ -40,7 +40,7 @@ def test_every_key_the_dashboard_uses_is_in_the_catalog():
     missing = sorted(k for k in used if k not in i18n.MESSAGES)
     assert len(used) > 150 and not missing, missing
     # keys built at run time: methods, score verdicts and the 2022 election
-    for k in ["method.uniform", "method.attention", "method.attention_stance", "election.pres2022.label",
+    for k in [f"method.{m}" for m in br.METHODS] + ["election.pres2022.label",
               "election.pres2022.unit", "election.pres2022.official_source"] + [
               f"est.verdict.{v}" for v in ("beats_uniform_and_attention_only", "support_adds_nothing",
                                           "no_better_than_uniform", "incomplete_field")]:
@@ -69,6 +69,11 @@ def test_pipeline_sentences_are_recognised_and_translated():
     late = [{**c, "publishedAt": "2022-05-01T00:00:00Z"} for c in _comments(videos, bt.CUTOFF)]
     all_late = br.build_report({"videos": videos, "start": "2022-03-11T00:00:00Z"}, late)
     empty_doc = br.build_report({"videos": [], "start": "2022-03-11T00:00:00Z"})
+    polls, _ = br.load_polls()
+    partial_polls = br.build_report({"videos": videos, "start": "2022-03-11T00:00:00Z"},
+                                    polls={k: v for k, v in polls.items() if k != "Jean Lassalle"})
+    two = [v for v in videos if v["snippet"]["title"].startswith(("Emmanuel Macron", "Marine Le Pen"))]
+    uncalibrated = br.build_report({"videos": two, "start": "2022-03-11T00:00:00Z"}, polls=polls)
     sentences = {
         "data.not_collected": short["windows"]["30"]["reason"],
         "data.stance_collection_only": whole["windows"]["7"]["meta"]["stance_unavailable"],
@@ -80,7 +85,12 @@ def test_pipeline_sentences_are_recognised_and_translated():
         "data.no_precutoff_comments": all_late["windows"]["7"]["unavailable"]["attention_stance"],
         "data.no_candidate_videos": empty_doc["windows"]["7"]["unavailable"]["attention"],
         "data.fit_note": no_comments["parameters"]["fit_note"],
+        "data.no_polls": no_comments["windows"]["7"]["unavailable"]["polls"],
+        "data.polls_incomplete": partial_polls["windows"]["7"]["unavailable"]["combined"],
+        "data.not_calibrated": uncalibrated["windows"]["30"]["unavailable"]["combined_attention"],
+        "data.report_predates_replay": "rapport enregistré avant l'estimation du direct (relancer backtest_report.py)",
     }
+    assert {"data.no_polls", "data.polls_incomplete", "data.not_calibrated"} <= set(i18n.DATA_PHRASES)
     for key, fr in sentences.items():
         en, zh = i18n.translate_data(fr, "en"), i18n.translate_data(fr, "zh-CN")
         assert i18n.translate_data(fr, "fr") == fr, key

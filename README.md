@@ -54,7 +54,29 @@ python stance.py fetch --videos backtest_2022_videos.json --candidates 2022 --be
 python backtest_report.py --videos backtest_2022_videos.json --comments comments_2022.json --out backtests/pres2022.json
 ```
 
-Add `--backend nli` for the semantic classifier, and `--polls polls_2022.json` for a separately labelled poll reference. The report holds aggregates only (counts, shares, errors), no comment text. For each window it compares three methods with the official result: equal shares, YouTube attention alone, and attention × commenter support. It gives each method's mean absolute error and rank correlation, the per-candidate errors, and how much stance changes the result compared with attention alone. The parameters are prespecified (the live defaults, α = β = 1, 20 pseudo-commenters), so it's a retrospective test, not a fit. The report checks the cutoff itself: any comment published or last edited at or after it, or without a usable timestamp, is dropped and counted under `inputs.comments_excluded`, and a comments file fetched with a different `--before` or `--candidates` is refused (exit code 2). The tab's "Comment fonctionne ce backtest" section explains each step and how the inputs differ from the live tab. A 2022 collection made before this change starts 28 days before the cutoff, so its 30-day window is marked partially covered.
+Add `--backend nli` for the semantic classifier. The report holds aggregates only (counts, shares, errors), no comment text. For each window it scores six methods against the official result, all on the same 12 candidates and renormalised to 100 %:
+
+- **Replay of the live model (#12).** The live tab's estimate is replayed with 2022 inputs:
+  - **Polls only:** the pre-cutoff weighted poll average in `polls_2022.json`, which the report reads by default. This is the baseline.
+  - **Live estimate:** attention^α × (shrunk support ÷ pooled support)^β. As on the live tab, α and β are fitted on the polls, here the same pre-cutoff polls. The result is then scaled to the poll field.
+  - **Live estimate, attention only:** the same fit with β = 0. The gap between this and the live estimate shows whether comment stance adds signal.
+- **YouTube-only methods, which use no polls:**
+  - equal shares;
+  - YouTube attention alone;
+  - attention × commenter support, with α = β = 1 fixed in advance and 20 pseudo-commenters.
+
+The tab reports each method's mean absolute error, rank correlation and per-candidate errors. It also says how the live estimate compares with polls alone, and what comment support adds.
+
+**Holdout.** Nothing is tuned on the 2022 result. The YouTube-only methods use the live defaults. The live estimate's α and β come from polls published before the cutoff, and `backtest_report.py` refuses a polls file dated after the 8 April 2022 cutoff (exit code 2).
+
+**Missing inputs.** When an input is missing, the method shows the reason instead of a number:
+- a candidate is absent from the polls;
+- fewer than 4 polled candidates have videos, so α and β can't be fitted;
+- no comments.
+
+`--no-polls` scores only the YouTube-only methods. Without any saved report, the tab still shows the official results, equal shares and the polls-only baseline, since that baseline needs no YouTube data.
+
+The report checks the cutoff itself: any comment published or last edited at or after it, or without a usable timestamp, is dropped and counted under `inputs.comments_excluded`. A comments file fetched with a different `--before` or `--candidates` is refused (exit code 2). The tab's "How this backtest works" section explains each step and how the inputs differ from the live tab. A 2022 collection made before this change starts 28 days before the cutoff, so its 30-day window is marked partially covered.
 
 The tab is built to take more elections later: the 2024 European and legislative elections in `elections.py` are candidates, compared by list or by bloc.
 

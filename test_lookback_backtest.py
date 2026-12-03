@@ -53,7 +53,8 @@ def test_report_scores_the_official_result_for_each_window():
     for w, r in rep["windows"].items():
         assert r["state"] == "complete" and r["cutoff"] == "2022-04-08T22:00:00Z"
         assert r["start"] == _iso(bt.CUTOFF - timedelta(days=int(w)))
-        assert set(r["methods"]) == {"uniform", "attention", "attention_stance"} and not r["unavailable"]
+        assert set(r["methods"]) == {"uniform", "attention", "attention_stance"}
+        assert r["unavailable"] == {m: "aucun sondage antérieur au seuil fourni (--polls)" for m in br.POLL_METHODS}
         for m in r["methods"].values():                      # MAE recomputed from the stored shares
             assert abs(sum(m["shares"].values()) - 100) < 0.01
             mae = sum(abs(m["shares"][n] - bt.OFFICIAL_2022[n]) for n in names) / len(names)
@@ -90,17 +91,25 @@ def test_report_window_boundaries_and_partial_coverage():
     att = w7["methods"]["attention"]
     assert att["shares"]["Emmanuel Macron"] == 100 and att["shares"]["Marine Le Pen"] == 0
     assert "Marine Le Pen" in w7["coverage"]["candidates_without_videos"]
-    assert w7["unavailable"] == {"attention_stance": "commentaires non collectés (stance.py fetch --before)"}
+    assert w7["unavailable"]["attention_stance"] == "commentaires non collectés (stance.py fetch --before)"
+    assert set(w7["unavailable"]) == {"attention_stance", *br.POLL_METHODS}
 
 
 def test_report_missing_inputs_keep_official_and_uniform():
     empty = br.build_report({"videos": [], "start": _iso(bt.START)}, comments=[])
     for r in empty["windows"].values():
         assert r["state"] == "empty" and set(r["methods"]) == {"uniform"}
-        assert set(r["unavailable"]) == {"attention", "attention_stance"}
+        assert set(r["unavailable"]) == {"attention", "attention_stance", *br.POLL_METHODS}
         assert r["official"] == bt.OFFICIAL_2022
     missing = br.empty_report()
     assert missing["status"] == "missing" and all(r["state"] == "missing" for r in missing["windows"].values())
+    # without YouTube data the polls-only baseline is still reported (it needs no YouTube input)
+    for r in missing["windows"].values():
+        assert set(r["methods"]) == {"uniform", "polls"} and r["methods"]["polls"]["mae"] > 0
+        assert {"combined", "combined_attention", "attention", "attention_stance"} <= set(r["unavailable"])
+    assert missing["inputs"]["polls"]["as_of"] == "2022-04-08"
+    no_polls = br.empty_report(polls_path=None)
+    assert set(no_polls["windows"]["30"]["methods"]) == {"uniform"}
     assert br.load_report(None)["status"] == "missing"
     assert br.load_report("/nonexistent/pres2022.json")["status"] == "missing"
     d = tempfile.mkdtemp()
@@ -114,19 +123,109 @@ def test_report_missing_inputs_keep_official_and_uniform():
     assert "attention" in r["methods"] and "attention_stance" in r["unavailable"]
 
 
-def test_report_cli_and_poll_reference():
+def test_report_cli_scores_polls_and_refuses_late_polls():
     d = tempfile.mkdtemp()
     videos = tb._fixture()
-    paths = {k: os.path.join(d, f"{k}.json") for k in ("v", "c", "p")}
+    paths = {k: os.path.join(d, f"{k}.json") for k in ("v", "c", "p", "late")}
     json.dump({"videos": videos, "start": _iso(bt.START), "coverage": []}, open(paths["v"], "w", encoding="utf-8"))
     json.dump({"before": _iso(bt.CUTOFF), "comments": _comments(videos, bt.CUTOFF)}, open(paths["c"], "w", encoding="utf-8"))
-    json.dump({"_source": "t", **bt.OFFICIAL_2022}, open(paths["p"], "w", encoding="utf-8"))
+    # the poll file spells "Eric Zemmour" without the accent, as NSPPolls does: it must still match
+    polls = {("Eric Zemmour" if n == "Éric Zemmour" else n): v for n, v in bt.OFFICIAL_2022.items()}
+    json.dump({"_source": "t", "_as_of": "2022-04-08", **polls}, open(paths["p"], "w", encoding="utf-8"))
     out = os.path.join(d, "backtests", "pres2022.json")
-    _quiet(br.main, ["--videos", paths["v"], "--comments", paths["c"], "--polls", paths["p"], "--out", out])
+    assert _quiet(br.main, ["--videos", paths["v"], "--comments", paths["c"], "--polls", paths["p"], "--out", out]) == 0
     rep = json.load(open(out, encoding="utf-8"))
-    ref = rep["windows"]["30"]["poll_reference"]
-    assert ref["mae"] < 0.01 and "aucune méthode" in ref["note"]          # labelled, never a method
-    assert set(rep["windows"]["30"]["methods"]) == {"uniform", "attention", "attention_stance"}
+    w = rep["windows"]["30"]
+    assert w["methods"]["polls"]["mae"] < 0.01 and w["methods"]["polls"]["shares"]["Éric Zemmour"] > 7
+    assert rep["inputs"]["polls"]["file"] == "p.json" and "poll_reference" not in w
+    # a poll file dated after the cutoff would leak post-cutoff information: refused
+    json.dump({"_as_of": "2022-04-11", **polls}, open(paths["late"], "w", encoding="utf-8"))
+    assert _quiet(br.main, ["--videos", paths["v"], "--polls", paths["late"], "--out", out]) == 2
+    assert _quiet(br.main, ["--videos", paths["v"], "--polls", os.path.join(d, "nope.json"), "--out", out]) == 2
+    # --no-polls: the YouTube-only methods, poll methods marked unavailable
+    assert _quiet(br.main, ["--videos", paths["v"], "--comments", paths["c"], "--no-polls", "--out", out]) == 0
+    w = json.load(open(out, encoding="utf-8"))["windows"]["30"]
+    assert set(w["methods"]) == {"uniform", "attention", "attention_stance"} and set(br.POLL_METHODS) <= set(w["unavailable"])
+
+
+def test_replay_uses_the_live_model_fitted_on_pre_cutoff_polls():
+    """#12: the 2022 tab replays the live estimate (α, β fitted on polls) next to the polls-only
+    baseline, with an attention-only ablation, all on the 12 official candidates."""
+    from estimate import combine, ALPHAS, BETAS
+    videos = tb._fixture()
+    doc = {"videos": videos, "start": _iso(bt.START), "coverage": []}
+    polls, meta = br.load_polls()                         # the real pre-cutoff average, polls_2022.json
+    assert meta["as_of"] <= "2022-04-08" and meta["n_polls"] > 0
+    rep = br.build_report(doc, _comments(videos, bt.CUTOFF), polls=polls, polls_meta=meta)
+    names = list(bt.OFFICIAL_2022)
+    assert rep["parameters"]["combined_fit"] == "polls" and rep["parameters"]["fit"] is False
+    for r in rep["windows"].values():
+        Mt = r["methods"]
+        assert set(Mt) == set(br.METHODS) and not r["unavailable"]
+        for m in Mt.values():                             # same field everywhere, renormalised
+            assert sorted(m["shares"]) == sorted(names) and abs(sum(m["shares"].values()) - 100) < 0.01
+        fit, abl = Mt["combined"]["fit"], Mt["combined_attention"]["fit"]
+        assert fit["fitted_on"] == abl["fitted_on"] == "polls" and fit["alpha"] in ALPHAS and fit["beta"] in BETAS
+        assert abl["beta"] == 0.0 and fit["n_fit"] >= br.MIN_FIT
+        eff = Mt["combined"]["stance_effect"]
+        assert all(abs(eff[n] - (Mt["combined"]["shares"][n] - Mt["combined_attention"]["shares"][n])) < 0.01 for n in names)
+    # the same α, β as the live tab's estimate.combine on the same inputs
+    w30 = rep["windows"]["30"]
+    scored = [v for v in videos if bt.in_window(v, bt.CUTOFF - timedelta(days=30), bt.CUTOFF) and not bt.is_capped(v)]
+    from candidate_ranker import CandidateRanker
+    ranker = CandidateRanker(bt.CANDIDATES_2022, bt.backtest_config())
+    ranking = ranker.rank(scored, now=bt.CUTOFF, rows=ranker.video_table(scored, now=bt.CUTOFF))
+    labels = br.label_once(videos, br.pre_cutoff_comments(_comments(videos, bt.CUTOFF))[0])
+    live = combine(ranking, st.aggregate_labels(labels, {v["id"] for v in scored}),
+                   br.map_names(polls, names), prior_strength=br.PRIOR_STRENGTH, draws=200)["fit"]
+    assert (live["alpha"], live["beta"]) == (w30["methods"]["combined"]["fit"]["alpha"], w30["methods"]["combined"]["fit"]["beta"])
+    # holdout: the official result only scores. Another result changes the errors, never the estimates
+    other = {n: v + (3 if i % 2 else -3) for i, (n, v) in enumerate(bt.OFFICIAL_2022.items())}
+    other = {n: v / sum(other.values()) * 100 for n, v in other.items()}
+    rep2 = br.build_report(doc, _comments(videos, bt.CUTOFF), polls=polls, official=other)
+    for m in br.METHODS:
+        assert rep2["windows"]["30"]["methods"][m]["shares"] == w30["methods"][m]["shares"], m
+    assert rep2["windows"]["30"]["methods"]["polls"]["mae"] != w30["methods"]["polls"]["mae"]
+
+
+def test_report_saved_before_the_replay_gets_the_polls_baseline():
+    # CI reuses the last saved report until a refresh: an older one still shows the polls-only baseline
+    videos = tb._fixture()
+    old = br.build_report({"videos": videos, "start": _iso(bt.START)}, _comments(videos, bt.CUTOFF))
+    for w in old["windows"].values():                      # strip what the replay added, as in an old file
+        for m in br.POLL_METHODS:
+            w["unavailable"].pop(m, None)
+        w["poll_reference"] = {"mae": 1.0}
+    path = os.path.join(tempfile.mkdtemp(), "old.json")
+    json.dump(old, open(path, "w", encoding="utf-8"))
+    rep = br.load_report(path)
+    for w in rep["windows"].values():
+        assert "polls" in w["methods"] and "poll_reference" not in w
+        assert w["unavailable"]["combined"] == "rapport enregistré avant l'estimation du direct (relancer backtest_report.py)"
+        assert "attention_stance" in w["methods"]          # the saved methods are kept as they were
+    assert rep["inputs"]["polls"]["as_of"] == "2022-04-08"
+    # a current report is left alone
+    cur = br.build_report({"videos": videos, "start": _iso(bt.START)}, _comments(videos, bt.CUTOFF), polls=br.load_polls()[0])
+    json.dump(cur, open(path, "w", encoding="utf-8"))
+    assert br.load_report(path)["windows"] == json.loads(json.dumps(cur))["windows"]
+
+
+def test_replay_reports_why_poll_methods_are_unavailable():
+    videos = tb._fixture()
+    doc = {"videos": videos, "start": _iso(bt.START), "coverage": []}
+    polls, _ = br.load_polls()
+    # a candidate missing from the polls: no poll-based method, never a silently shrunk field
+    partial = {k: v for k, v in polls.items() if k != "Nathalie Arthaud"}
+    r = br.build_report(doc, _comments(videos, bt.CUTOFF), polls=partial)["windows"]["30"]
+    assert all(r["unavailable"][m] == "sondages incomplets : Nathalie Arthaud absent(s)" for m in br.POLL_METHODS)
+    # no comments: the ablation still runs, the combined estimate says why it can't
+    r = br.build_report(doc, None, polls=polls)["windows"]["30"]
+    assert "combined_attention" in r["methods"] and "polls" in r["methods"]
+    assert r["unavailable"]["combined"] == "commentaires non collectés (stance.py fetch --before)"
+    # fewer than MIN_FIT polled candidates on YouTube: α and β can't be fitted
+    few = [v for v in videos if v["snippet"]["title"].startswith(("Emmanuel Macron", "Marine Le Pen"))]
+    r = br.build_report({"videos": few, "start": _iso(bt.START)}, _comments(few, bt.CUTOFF), polls=polls)["windows"]["30"]
+    assert "polls" in r["methods"] and r["unavailable"]["combined"].startswith(f"moins de {br.MIN_FIT} candidats sondés")
 
 
 def test_report_never_counts_post_cutoff_comments():
@@ -260,7 +359,7 @@ def test_historical_tab_reads_the_saved_report():
     assert payload["backtest"]["status"] == "ok" and set(payload["backtest"]["windows"]) == {"7", "14", "30"}
     _, _, p2, _ = _live_run()                                # no saved report: official results only
     assert p2["backtest"]["status"] == "missing"
-    assert set(p2["backtest"]["windows"]["30"]["methods"]) == {"uniform"}
+    assert set(p2["backtest"]["windows"]["30"]["methods"]) == {"uniform", "polls"}   # polls need no YouTube
 
 
 # --------------------------------------------------------------------------- navigation (node + jsdom, optional)
@@ -288,7 +387,8 @@ def test_navigation_between_tabs_and_windows():
     d = tempfile.mkdtemp()
     rep_path = os.path.join(d, "pres2022.json")
     json.dump(br.build_report({"videos": tb._fixture(), "start": "2022-03-11T00:00:00Z"},
-                              _comments(tb._fixture(), bt.CUTOFF)), open(rep_path, "w", encoding="utf-8"))
+                              _comments(tb._fixture(), bt.CUTOFF), polls=br.load_polls()[0], polls_meta=br.load_polls()[1]),
+              open(rep_path, "w", encoding="utf-8"))
     polls = os.path.join(d, "p.json")
     json.dump({"_source": "t", "Marine Le Pen": 33, "Jean-Luc Mélenchon": 14, "Éric Zemmour": 6}, open(polls, "w", encoding="utf-8"))
     run_dir, _, payload, _ = _live_run(extra=["--backtest", rep_path, "--polls", polls], stance_files="labels")
@@ -306,6 +406,10 @@ def test_navigation_between_tabs_and_windows():
     # the 30-day historical window is partial with this 28-day collection, and says so
     assert steps["hist-30"]["hist"]["partial"] and not steps["hist-7"]["hist"]["partial"]
     assert steps["hist-7"]["hist"]["maeStance"] not in (None, "—")
+    # #12: the replayed live model, its attention-only ablation and the polls-only baseline are shown
+    for k in ("maePolls", "maeCombined", "maeCombinedAttention"):
+        assert steps["hist-7"]["hist"][k] not in (None, "—"), k
+    assert "Against polls alone" in steps["hist-7"]["hist"]["vsPolls"] and steps["hist-7"]["hist"]["howCombined"]
     assert steps["live-again-7"]["tab"] == "live" and steps["live-again-7"]["window"] == "7"
     # a short collection: the 30-day live window shows its not-collected state, nothing else
     short_dir, _, _, _ = _live_run(days=7)
@@ -315,13 +419,18 @@ def test_navigation_between_tabs_and_windows():
     assert steps["live-30"]["live"]["notCollected"] and not steps["live-30"]["live"]["share"]
     assert steps["hist-30"]["hist"]["missing"] and steps["hist-30"]["hist"]["rows"] == 12   # official results remain
     assert steps["hist-30"]["hist"]["maeAttention"] == "—" and steps["hist-30"]["hist"]["maeUniform"] != "—"
+    assert steps["hist-30"]["hist"]["maePolls"] not in (None, "—")          # polls baseline needs no YouTube data
+    assert steps["hist-30"]["hist"]["maeCombined"] == "—"
 
 
 if __name__ == "__main__":
     test_report_scores_the_official_result_for_each_window()
     test_report_window_boundaries_and_partial_coverage()
     test_report_missing_inputs_keep_official_and_uniform()
-    test_report_cli_and_poll_reference()
+    test_report_cli_scores_polls_and_refuses_late_polls()
+    test_replay_uses_the_live_model_fitted_on_pre_cutoff_polls()
+    test_replay_reports_why_poll_methods_are_unavailable()
+    test_report_saved_before_the_replay_gets_the_polls_baseline()
     test_report_never_counts_post_cutoff_comments()
     test_live_windows_are_precomputed_and_bounded()
     test_windows_longer_than_the_collection_are_not_filled_in()

@@ -35,7 +35,8 @@ function snap(tag) {
               stale: text("#app #movers-stale"), sparkGaps: text("#app #spark-gaps") },
     hist: { rows: d.querySelectorAll("#hist #hist-table tbody tr").length, missing: !!d.querySelector("#hist #hist-missing"),
             maeAttention: text("#hist #mae-attention .v"), maeStance: text("#hist #mae-attention_stance .v"),
-            maeUniform: text("#hist #mae-uniform .v"), unavailable: text("#hist #hist-unavailable"),
+            maeUniform: text("#hist #mae-uniform .v"), maePolls: text("#hist #mae-polls .v"), maeCombined: text("#hist #mae-combined .v"),
+            maeCombinedAttention: text("#hist #mae-combined_attention .v"), vsPolls: text("#hist #vs-polls"), howCombined: !!d.querySelector("#hist #hist-how-combined"), unavailable: text("#hist #hist-unavailable"),
             partial: !!d.querySelector("#hist #hist-partial"), how: !!d.querySelector("#hist #hist-how") },
   });
 }
