@@ -316,6 +316,47 @@ def test_stored_history_pipeline_publish_digest_end_to_end():
         assert leak not in (d / "digest" / "edition.json").read_text(encoding="utf-8")
 
 
+def test_saved_outlook_survives_when_no_trend_data_has_arrived():
+    import digest
+    import publish
+    import test_pipeline as tp
+
+    runs = tp._runs()
+    code, out = tp._run(["--videos", str(tp.fixture_videos()), "--polls", "polls_2022.json", "--runs-dir", str(runs)])
+    assert code == 0, out
+    _, _, original = publish.validate_run(tp._only_run(runs))
+    history = runs / "history"
+    history.mkdir()
+    (history / "outlook.json").write_text(json.dumps({"windows": original["windows"]}), encoding="utf-8")
+
+    combined_runs = tp._runs()
+    code, out = tp._run(["--from-history", "--history-dir", str(history), "--runs-dir", str(combined_runs)])
+    assert code == 0, out
+    run = tp._only_run(combined_runs)
+    html, summary, data = publish.validate_run(run)
+    assert data["windows"] == original["windows"]
+    assert data["windows"]["30"]["ranking"] and data["windows"]["30"]["videos"]
+    assert data["trend_windows"]["30"]["state"] == "empty"
+    assert 'id="poll-reference"' in html
+    assert 'id="signup-form"' in html
+    node = _node()
+    if node:
+        nav = subprocess.run([node, str(Path(ROOT) / "tools" / "dashboard_nav.js"), str(run / "dashboard.html")],
+                             capture_output=True, text=True, cwd=ROOT, timeout=120, check=True)
+        page = json.loads(nav.stdout)
+        assert not page["errors"], page["errors"]
+        for step in (s for s in page["steps"] if s["tab"] == "live"):
+            assert step["live"]["share"] and step["trends"]["how"]
+    release = publish.assemble(run, runs / "public", now=datetime(2026, 12, 3, 10, tzinfo=UTC))
+    assert release["data_cutoff"] == data["windows"]["30"]["end"]
+    try:
+        digest.build(summary, release, None, publish.load_config())
+    except digest.NoDigest as exc:
+        assert "no data cutoff" in str(exc)
+    else:
+        raise AssertionError("an outlook date must not generate a digest without a finished week")
+
+
 def _node():
     import shutil
     node = shutil.which("node")
@@ -462,7 +503,9 @@ def test_workflows_publish_from_stored_data():
     assert pub_up and int(pub_up.group(1)) == th.ARTIFACT_DAYS
     assert "--name call-publications" in dash and dash.index("trends.py publications --merge") < dash.index("pipeline.py --from-history")
     assert "--name call-publications" in wf and wf.index("trends.py publications --merge") < wf.index("python trends.py predict")
-    assert "history/publications.jsonl" in upload
+    assert "history/publications.jsonl" in upload and "history/outlook.json" in upload
+    assert 'python pipeline.py --stance --runs-dir "$RUNNER_TEMP/outlook-runs"' in wf
+    assert "publish.scan" in wf and "No saved 2027 outlook" in build
     # the digest step is kept, after a ready publish, and its artifact follows the 4-week retention
     assert "python digest.py --summary runs/latest/summary.json" in dash
     assert dash.index("Validate and assemble") < dash.index("Build the weekly digest edition") < dash.index("Deploy to Cloudflare")
@@ -484,6 +527,7 @@ if __name__ == "__main__":
     test_calls_are_scored_from_their_first_successful_publication()
     test_dashboard_from_history_end_to_end()
     test_stored_history_pipeline_publish_digest_end_to_end()
+    test_saved_outlook_survives_when_no_trend_data_has_arrived()
     test_history_page_in_each_language()
     test_workflows_publish_from_stored_data()
     print("all trends tests passed")
