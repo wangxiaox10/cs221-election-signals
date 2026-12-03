@@ -1,13 +1,17 @@
 # Build the election dashboard and publish it on Cloudflare (#13).
 #
-# The page is built only from the data stored in the repository (#34): the weekly stance totals and
-# the logged direction calls in history/, committed by the "Stance trends" workflow, and the polls in
-# polls_2027.csv. It makes no YouTube API calls. It runs after each "Stance trends" run, daily as a
-# fallback, and on demand. A run that fails, falls in an election blackout window or comes after the
-# project end deploys nothing, so the last good dashboard stays online. GitHub e-mails the
-# maintainer when a scheduled run fails.
+# The page is built only from stored data (#34): the weekly stance totals and the logged direction
+# calls, downloaded from the "Stance trends" workflow's stance-history artifact, and the polls in
+# polls_2027.csv. Publishing makes no YouTube API calls and pushes nothing. It runs after each
+# successful "Stance trends" run, daily as a fallback, and on demand. A run that fails, falls in an
+# election blackout window or comes after the project end deploys nothing, so the last good dashboard
+# stays online. GitHub e-mails the maintainer when a scheduled run fails.
+#
+# Retention (README, "Data retention"): the published files embed the weekly totals and calls, so
+# the rollback artifact lives 2 days, like the stance-history artifact.
 #
 # Secrets live in the "production" GitHub environment (Settings → Environments):
+#   YOUTUBE_API_KEY        YouTube Data API key (only for a manual 2022 backtest refresh)
 #   CLOUDFLARE_API_TOKEN   least-privilege token: Account › Workers Scripts › Edit, plus
 #                          Zone › Workers Routes › Edit on xiaowang.dev
 #   CLOUDFLARE_ACCOUNT_ID  the account that owns the Worker
@@ -15,14 +19,20 @@ name: Dashboard
 
 on:
   workflow_run:
-    workflows: ["Stance trends"]  # right after each daily collection has committed history/
+    workflows: ["Stance trends"]  # right after each daily collection
     types: [completed]
   schedule:
-    - cron: "23 6 * * *"          # daily 06:23 UTC, a fallback if the collection didn't run
+    - cron: "23 6 * * *"          # daily 06:23 UTC, a fallback if the collection didn't trigger a build
   workflow_dispatch:
+    inputs:
+      refresh_2022_backtest:
+        description: "Collect and publish the 2022 historical backtest"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: dashboard-production
@@ -30,6 +40,8 @@ concurrency:
 
 jobs:
   build-and-deploy:
+    # after a collection, only when it succeeded (a failed one leaves the last good page online)
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
@@ -38,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}   # include the history commit just pushed
+          ref: ${{ github.event.repository.default_branch }}
 
       - uses: actions/setup-python@v5
         with:
@@ -47,8 +59,69 @@ jobs:
       - name: Install dependencies
         run: python -m pip install numpy
 
+      - name: Restore the last 2022 backtest
+        if: inputs.refresh_2022_backtest != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        shell: bash
+        run: |
+          if [ -f backtests/pres2022.json ]; then exit 0; fi
+          run_id=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=historical-backtest-2022&per_page=100" |
+            jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+                and (.workflow_run.head_repository_id | tostring) == $repo)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name historical-backtest-2022 --dir backtests
+          fi
+
+      - name: Collect and score the 2022 backtest
+        if: inputs.refresh_2022_backtest == true
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        shell: bash
+        run: |
+          python backtest_2022.py collect --discovery search --channel @FRANCE24 --channel @franceinfo --channel @BFMTV \
+            --max-search-pages 1 --max-comment-pages 20 --out "$RUNNER_TEMP/2022-videos.json"
+          python stance.py fetch --videos "$RUNNER_TEMP/2022-videos.json" --candidates 2022 \
+            --before 2022-04-08T22:00:00Z --max-pages 20 --out "$RUNNER_TEMP/2022-comments.json"
+          python backtest_report.py --videos "$RUNNER_TEMP/2022-videos.json" --comments "$RUNNER_TEMP/2022-comments.json" \
+            --out backtests/pres2022.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("backtests/pres2022.json").read_text(encoding="utf-8"))
+          if "attention" not in report["windows"]["30"]["methods"]:
+              raise SystemExit("2022 collection did not yield enough coverage for the attention backtest.")
+          PY
+
+      - name: Download the stored weekly totals and calls
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_RUN: ${{ github.event.workflow_run.id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        shell: bash
+        run: |
+          run_id="$TRIGGER_RUN"            # the collection that triggered this build, else the latest one
+          if [ -z "$run_id" ]; then
+            run_id=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=stance-history&per_page=100" |
+              jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+                [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+                  and (.workflow_run.head_repository_id | tostring) == $repo)]
+                | sort_by(.created_at) | last | .workflow_run.id // empty')
+          fi
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name stance-history --dir history
+          else
+            echo "no stance history artifact: the page shows its empty states"
+          fi
+
       - name: Build the dashboard from the stored weekly totals (no API calls)
-        # run.log stays on the runner: nothing from runs/ is uploaded
+        # run.log stays on the runner: nothing from runs/ or history/ is uploaded except the site
         run: python pipeline.py --from-history --runs-dir runs --keep-days 0
 
       - name: Validate and assemble the public site
@@ -67,7 +140,16 @@ jobs:
         with:
           name: site-production-${{ github.run_number }}
           path: site/public
+          retention-days: 2
+
+      - name: Keep the aggregate 2022 backtest for the next run
+        if: steps.publish.outputs.status == 'ready' && hashFiles('backtests/pres2022.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-backtest-2022
+          path: backtests/pres2022.json
           retention-days: 90
+          if-no-files-found: error
 
       - name: Deploy to Cloudflare
         id: deploy

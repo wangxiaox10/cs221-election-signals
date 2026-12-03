@@ -14,12 +14,14 @@ const dom = new JSDOM(fs.readFileSync(process.argv[2], "utf8"),
 const w = dom.window, d = w.document;
 const sel = d.getElementById("lookback");
 const text = (q) => { const n = d.querySelector(q); return n ? n.textContent : null; };
+const iso = (q) => { const n = d.querySelector(q); return n ? n.dataset.iso : null; };
 const steps = [];
 function snap(tag) {
   steps.push({
     tag, tab: d.getElementById("app").hidden ? "hist" : "live", window: sel.value,
-    options: [...sel.options].map((o) => o.value),
+    options: [...sel.options].map((o) => o.value), optionLabels: [...sel.options].map((o) => o.textContent),
     start: text("#win-start"), end: text("#win-end"), dates: text("#window-dates"),
+    startIso: iso("#win-start"), endIso: iso("#win-end"), lang: d.documentElement.lang,
     live: { share: !!d.querySelector("#app #share"), notCollected: !!d.querySelector("#app #window-unavailable"),
             pollCard: !!d.querySelector("#app #poll-reference"), stanceUnavailable: !!d.querySelector("#app #stance-unavailable"),
             stanceCard: !!d.querySelector("#app #stance"), rows: d.querySelectorAll("#app #share svg text.lbl").length },
@@ -28,7 +30,9 @@ function snap(tag) {
               callsRows: d.querySelectorAll("#app #calls-table tbody tr").length, pending: !!d.querySelector("#app #calls-pending"),
               none: !!d.querySelector("#app #calls-none"), hitRule: text("#app #hit-rule .v"), hitStable: text("#app #hit-stable .v"),
               hitMomentum: text("#app #hit-momentum .v"), retro: !!d.querySelector("#app #retro"), how: !!d.querySelector("#app #trend-how"),
-              currentWeek: text("#app #current-week .v"), lead: text("#app #lead .v") },
+              currentWeek: text("#app #current-week .v"), lead: text("#app #lead .v"),
+              disclosure: text("#app #not-from-youtube"), partial: text("#app #window-partial"),
+              stale: text("#app #movers-stale"), sparkGaps: text("#app #spark-gaps") },
     hist: { rows: d.querySelectorAll("#hist #hist-table tbody tr").length, missing: !!d.querySelector("#hist #hist-missing"),
             maeAttention: text("#hist #mae-attention .v"), maeStance: text("#hist #mae-attention_stance .v"),
             maeUniform: text("#hist #mae-uniform .v"), unavailable: text("#hist #hist-unavailable"),

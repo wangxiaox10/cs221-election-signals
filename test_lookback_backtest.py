@@ -299,10 +299,10 @@ def test_navigation_between_tabs_and_windows():
     for w in ("7", "14", "30"):
         live, hist = steps[f"live-{w}"], steps[f"hist-{w}"]
         assert live["tab"] == "live" and live["live"]["share"] and live["live"]["pollCard"] and live["live"]["stanceCard"]
-        assert live["start"].startswith(payload["windows"][w]["start"][:10])
+        assert live["startIso"] == payload["windows"][w]["start"] and live["lang"] == "en"
         assert hist["tab"] == "hist" and hist["hist"]["rows"] == 12 and hist["hist"]["how"]
-        assert hist["start"] == (bt.CUTOFF - timedelta(days=int(w))).strftime("%Y-%m-%d %H:%M UTC")
-        assert hist["end"] == "2022-04-08 22:00 UTC"
+        assert hist["startIso"] == _iso(bt.CUTOFF - timedelta(days=int(w)))
+        assert hist["endIso"] == "2022-04-08T22:00:00Z" and hist["end"] == "Apr 8, 2022, 22:00 UTC"   # English by default (#38)
     # the 30-day historical window is partial with this 28-day collection, and says so
     assert steps["hist-30"]["hist"]["partial"] and not steps["hist-7"]["hist"]["partial"]
     assert steps["hist-7"]["hist"]["maeStance"] not in (None, "—")

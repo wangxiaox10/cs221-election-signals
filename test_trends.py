@@ -71,8 +71,39 @@ def test_series_ranking_and_windows():
     # fewer complete weeks than asked: partial, with the reason
     S2 = tr.series([l for l in th.read_history(os.path.join(d, "h.jsonl")) if l["week_start"] >= WEEKS[2]])
     r = tr.ranking(S2, 4)
-    assert r["state"] == "partial" and r["weeks"] == WEEKS[2:] and "2 semaine" in r["reason"]
+    assert r["state"] == "partial" and r["weeks"] == WEEKS[2:] and r["reason"] == {"complete": 2, "of": 4}
+    assert r["span"] == WEEKS and r["left_out"] == {WEEKS[0]: "missing", WEEKS[1]: "missing"}
     assert tr.ranking(tr.series([]), 4)["state"] == "empty"
+
+
+def test_weeks_with_collection_gaps_are_left_out():
+    d = tempfile.mkdtemp()
+    h = _history(os.path.join(d, "h.jsonl"))
+    lines = th.read_history(h)
+    for l in lines:                                           # the third week had a missing channel
+        if l["week_start"] == WEEKS[2]:
+            l["coverage"], l["gaps"] = "incomplete", ["channels_missing"]
+    S = tr.series(lines)
+    assert S["complete"] == [WEEKS[0], WEEKS[1], WEEKS[3]] and S["gaps"] == {WEEKS[2]: "incomplete"}
+    assert S["finished"] == WEEKS and S["current"] == CURRENT
+    r = tr.ranking(S, 4)
+    assert r["weeks"] == [WEEKS[0], WEEKS[1], WEEKS[3]] and r["state"] == "partial"
+    assert r["left_out"] == {WEEKS[2]: "incomplete"} and r["reason"] == {"complete": 3, "of": 4}
+    assert tr.ranking(S, 1)["weeks"] == [WEEKS[3]] and tr.ranking(S, 1)["state"] == "complete"
+    # no call ever spans the gap: 16 → 23 and 9 → 23 are not pairs, so the latest comparison is 2 → 9
+    assert tr.pairs(S) == [tuple(WEEKS[:2])]
+    assert tr.calls(S)["based_on"] == WEEKS[:2] and tr.calls(S, upto=WEEKS[3])["based_on"] == WEEKS[:2]
+    assert [s["based_on"] for s in tr.retrospective(S, [])["sets"]] == [WEEKS[:2]]          # each pair once
+    # the page says why there is no fresh comparison
+    th.write_history(h, lines)
+    P = tr.payload(h, os.path.join(d, "none.jsonl"), os.path.join(d, "none.csv"))
+    assert P["calls"]["based_on"] == WEEKS[:2] and P["calls_note"] == {"status": "stale", "week": WEEKS[3], "blocked_by": WEEKS[2], "coverage": "incomplete"}
+    assert P["gaps"] == {WEEKS[2]: "incomplete"}
+    # dates_only (unverified) weeks are treated the same way
+    for l in lines:
+        if l["week_start"] == WEEKS[2]:
+            l["coverage"], l["gaps"] = "dates_only", None
+    assert tr.series(lines)["gaps"] == {WEEKS[2]: "dates_only"}
 
 
 def test_calls_follow_the_fixed_rule():
@@ -92,7 +123,30 @@ def test_calls_follow_the_fixed_rule():
     assert tr.calls(tr.series([l for l in th.read_history(os.path.join(d, "h.jsonl")) if l["week_start"] == WEEKS[0]])) is None
 
 
-def test_prediction_log_is_append_only():
+def test_calls_are_only_made_for_the_week_that_just_ended():
+    d = tempfile.mkdtemp()
+    h, log = _history(os.path.join(d, "h.jsonl")), os.path.join(d, "pred.jsonl")
+    lines = th.read_history(h)
+    for l in lines:                                           # last week had gaps
+        if l["week_start"] == WEEKS[3]:
+            l["coverage"], l["gaps"] = "incomplete", ["videos_truncated"]
+    th.write_history(h, lines)
+    r = tr.predict(h, log, now=datetime(2026, 11, 30, 5, 0, tzinfo=UTC))
+    assert r["status"] == "latest_week_not_complete" and r["week"] == WEEKS[3] and not os.path.exists(log)
+    # the older complete pair (9 → 16) is never logged late, even a day later
+    assert tr.predict(h, log, now=datetime(2026, 12, 1, 5, 0, tzinfo=UTC))["status"] == "latest_week_not_complete"
+    # a run a week late finds the latest finished week (30 Nov) missing: no call either
+    assert tr.predict(h, log, now=datetime(2026, 12, 8, 5, 0, tzinfo=UTC))["status"] == "not_enough_weeks"
+    # last week repaired by a backfill on Tuesday: its call is made then, stamped with that time
+    for l in lines:
+        if l["week_start"] == WEEKS[3]:
+            l["coverage"], l["gaps"] = "complete", []
+    th.write_history(h, lines)
+    r = tr.predict(h, log, now=datetime(2026, 12, 1, 9, 0, tzinfo=UTC))
+    assert r["status"] == "logged" and r["made_at"] == "2026-12-01T09:00:00Z"
+
+
+def test_prediction_log_is_append_only_and_kept_four_weeks():
     d = tempfile.mkdtemp()
     h, log = _history(os.path.join(d, "h.jsonl")), os.path.join(d, "history", "predictions.jsonl")
     r = tr.predict(h, log, now=datetime(2026, 11, 30, 5, 0, tzinfo=UTC))
@@ -111,7 +165,14 @@ def test_prediction_log_is_append_only():
     lines = tr.read_jsonl(log)
     assert [l["made_at"] for l in lines] == ["2026-11-30T05:00:00Z"] * 4 + ["2026-12-07T05:00:00Z"] * 4
     assert all(set(l) >= {"made_at", "based_on", "rule", "candidate", "call", "delta"} for l in lines)
-    assert tr.predict(os.path.join(d, "none.jsonl"), log)["status"] == "not_enough_weeks"
+    assert tr.predict(os.path.join(d, "none.jsonl"), log, now=datetime(2026, 12, 7, 6, tzinfo=UTC))["status"] == "not_enough_weeks"
+    # calls are removed 4 weeks (28 days) after they were made; the others stay byte for byte
+    assert th.KEEP_DAYS == 28
+    r = tr.predict(os.path.join(d, "none.jsonl"), log, now=datetime(2026, 12, 28, 4, 59, tzinfo=UTC))
+    assert r["expired"] == 0 and open(log, "rb").read() == after
+    r = tr.predict(os.path.join(d, "none.jsonl"), log, now=datetime(2026, 12, 28, 5, 0, tzinfo=UTC))
+    assert r["expired"] == 4 and open(log, "rb").read() == after[len(before):]
+    assert tr.prune_log(log, datetime(2027, 1, 4, 5, 0, tzinfo=UTC)) == 4 and tr.read_jsonl(log) == []
 
 
 def test_scoring_against_the_next_poll():
@@ -179,7 +240,8 @@ def test_dashboard_from_history_end_to_end():
     assert sm["live_record"]["scored"] == 3 and sm["calls"]["based_on"] == WEEKS[-2:]
     page = open(html, encoding="utf-8").read()
     assert 'id="tab-live"' in page and 'id="tab-hist"' in page and 'id="lookback"' in page
-    assert "Dernière semaine" in page and "TREND_RULE.md" in page
+    assert '<html lang="en">' in page and "<title>French presidential election 2027 — YouTube signals</title>" in page
+    assert "TREND_RULE.md" in page and '"window_keys"' in page
     data = json.dumps(publish._payload(page), ensure_ascii=False)          # the embedded data, not the page code
     for leak in ('"author"', "commentId", "textOriginal", "videoId"):
         assert leak not in data
@@ -208,13 +270,16 @@ def test_dashboard_from_history_end_to_end():
     assert nav["errors"] == [], nav["errors"]
     steps = {x["tag"]: x for x in nav["steps"]}
     assert steps["load"]["window"] == "30" and steps["load"]["options"] == ["7", "14", "30"]
+    assert steps["load"]["optionLabels"] == ["Last week", "Last 2 weeks", "Last 4 weeks"]
     for w in ("7", "14", "30"):
         T = steps[f"live-{w}"]["trends"]
         assert T["cshare"] == 8 and T["movers"] == 3 and "Fabien Roussel" in T["insufficient"]
-        assert T["spark"] == 4 and T["callsRows"] == 3 and T["hitRule"] == "100 %" and T["hitStable"] == "33 %"
-        assert T["hitMomentum"] == "100 %" and T["retro"] and T["how"] and T["lead"] == "Marine Le Pen"
+        assert T["spark"] == 4 and T["callsRows"] == 3 and T["hitRule"] == "100%" and T["hitStable"] == "33%"
+        assert T["hitMomentum"] == "100%" and T["retro"] and T["how"] and T["lead"] == "Marine Le Pen"
         assert T["currentWeek"] == "20" and not T["pending"] and not T["none"]
-    assert steps["live-7"]["start"] == "2026-11-22 23:00 UTC" and steps["live-30"]["start"] == "2026-11-01 23:00 UTC"
+        assert "not from YouTube" in T["disclosure"]
+    assert steps["live-7"]["startIso"] == "2026-11-22T23:00:00Z" and steps["live-30"]["startIso"] == "2026-11-01T23:00:00Z"
+    assert steps["live-30"]["endIso"] == "2026-11-29T23:00:00Z"
     assert steps["hist-30"]["tab"] == "hist" and steps["hist-30"]["hist"]["rows"] == 12
     # before any call is logged, and with calls waiting for a poll
     empty_log = os.path.join(d, "empty.jsonl")
@@ -226,23 +291,76 @@ def test_dashboard_from_history_end_to_end():
     nav = json.loads(subprocess.run([node, os.path.join(ROOT, "tools", "dashboard_nav.js"), html], capture_output=True,
                                     text=True, cwd=ROOT, timeout=120).stdout)
     assert nav["errors"] == [] and nav["steps"][0]["trends"]["pending"] and nav["steps"][0]["trends"]["callsRows"] == 0
+    # a week with collection gaps: left out of the 4-week ranking, named, and the line broken
+    lines = th.read_history(h)
+    for l in lines:
+        if l["week_start"] == WEEKS[2]:
+            l["coverage"], l["gaps"] = "incomplete", ["channels_missing"]
+    gh = os.path.join(d, "gaps.jsonl")
+    th.write_history(gh, lines)
+    tr.build(html, summ, gh, log, pcsv)
+    nav = json.loads(subprocess.run([node, os.path.join(ROOT, "tools", "dashboard_nav.js"), html], capture_output=True,
+                                    text=True, cwd=ROOT, timeout=120).stdout)
+    assert nav["errors"] == [], nav["errors"]
+    T = next(x for x in nav["steps"] if x["tag"] == "live-30")["trends"]
+    assert "3 of 4 weeks complete" in T["partial"] and "collection had gaps" in T["partial"]
+    assert "No call for the week of" in T["stale"] and "collection had gaps" in T["sparkGaps"]
+
+
+def test_history_page_in_each_language():
+    import test_i18n as ti
+    node = _node()
+    if not node:
+        print("  (skipped jsdom check: node with jsdom not available)")
+        return
+    d = tempfile.mkdtemp()
+    h, log = _history(os.path.join(d, "h.jsonl")), os.path.join(d, "pred.jsonl")
+    pcsv = _polls(os.path.join(d, "p.csv"), IFOP + ELABE)
+    tr.predict(h, log, now=datetime(2026, 11, 30, 5, 0, tzinfo=UTC))
+    html = os.path.join(d, "d.html")
+    tr.build(html, os.path.join(d, "s.json"), h, log, pcsv)
+    (v,) = ti._drive(html, [{"url": ti.BASE, "actions": [{"window": "7"}, {"lang": "fr"}, {"window": "14"},
+                                                          {"lang": "zh-CN"}, {"hover": "#cshare"}, {"tab": "hist"}]}])
+    load, w7, fr, fr14, zh, tip, hist = v["steps"]
+    for step, lang in ((load, "en"), (w7, "en"), (fr, "fr"), (fr14, "fr"), (zh, "zh-CN"), (tip, "zh-CN"), (hist, "zh-CN")):
+        ti._assert_in_language(step, lang)
+    assert "Who is going up" in load["app"] and "Qui monte, qui baisse" in fr["app"] and "谁在上升" in zh["app"]
+    assert "not from YouTube" in load["app"] and "ne proviennent pas de YouTube" in fr["app"] and "并非来自 YouTube" in zh["app"]
+    assert "Last 4 weeks" in load["dates"] and "2 dernières semaines" in fr14["dates"] and "最近" in zh["dates"]
+    assert fr14["window"] == "14" and zh["window"] == "14"
 
 
 def test_workflows_publish_from_stored_data():
     wf = (Path(ROOT) / ".github" / "workflows" / "trends.yml").read_text(encoding="utf-8")
-    assert "python trends.py predict" in wf and "history/predictions.jsonl" in wf
+    assert "python trends.py predict" in wf
+    upload = re.search(r"uses: actions/upload-artifact@v4\n\s+with:\n((?:\s+\S.*\n)+)", wf).group(1)
+    assert "history/stance_weekly.jsonl" in upload and "history/predictions.jsonl" in upload   # both, in the artifact
+    assert "git push" not in wf and "git commit" not in wf and "contents: write" not in wf
     dash = (Path(ROOT) / ".github" / "workflows" / "dashboard.yml").read_text(encoding="utf-8")
-    assert "pipeline.py --from-history" in dash and "YOUTUBE_API_KEY" not in dash
+    assert "pipeline.py --from-history" in dash and "pipeline.py --stance" not in dash
+    build = dash[dash.index("Build the dashboard from the stored"):dash.index("Validate and assemble")]
+    assert "YOUTUBE_API_KEY" not in build                                      # publishing never calls the API
+    assert dash.count("secrets.YOUTUBE_API_KEY") == 1 and "if: inputs.refresh_2022_backtest == true" in dash
+    rollback = re.search(r"name: site-production-.*\n\s+path: site/public\n\s+retention-days: (\d+)", dash)
+    assert int(rollback.group(1)) == th.ARTIFACT_DAYS                         # the site embeds the weekly totals
+    assert "github.event.workflow_run.conclusion == 'success'" in dash
     assert re.search(r'cron: "\d+ \d+ \* \* \*"', dash)                       # daily
     assert "workflow_run" in dash and "Stance trends" in dash                  # after each collection
+    assert "actions: read" in dash and "--name stance-history" in dash and "github.event.workflow_run.id" in dash
+    assert "git push" not in dash and "contents: write" not in dash
+    # nothing under history/ is ever committed
+    assert "history/" in (Path(ROOT) / ".gitignore").read_text(encoding="utf-8").split()
 
 
 if __name__ == "__main__":
     test_series_ranking_and_windows()
+    test_weeks_with_collection_gaps_are_left_out()
     test_calls_follow_the_fixed_rule()
-    test_prediction_log_is_append_only()
+    test_calls_are_only_made_for_the_week_that_just_ended()
+    test_prediction_log_is_append_only_and_kept_four_weeks()
     test_scoring_against_the_next_poll()
     test_track_record_and_retrospective()
     test_dashboard_from_history_end_to_end()
+    test_history_page_in_each_language()
     test_workflows_publish_from_stored_data()
     print("all trends tests passed")

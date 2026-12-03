@@ -1,10 +1,19 @@
 """
 trends.py — the dashboard's stance trends, direction calls and track record, from stored data (#34).
 
-Everything here is computed from files in the repository, with no API calls:
+Everything here is computed from stored files, with no API calls:
   * history/stance_weekly.jsonl   weekly per-candidate stance totals (trend_history.py, #32)
-  * history/predictions.jsonl     direction calls, appended when a week is frozen (append-only)
-  * polls_2027.csv                published first-round polls
+  * history/predictions.jsonl     direction calls, appended when a week has just been frozen
+  * polls_2027.csv                published first-round polls (in the repository)
+
+The two history/ files are never committed: the "Stance trends" workflow restores them from its
+previous run's artifact and saves them again, and the Dashboard workflow downloads the same artifact
+(README, "Data retention"). Like the weekly totals, each call is removed 4 weeks (trend_history.KEEP_DAYS)
+after it was made, so the live track record covers the last four weeks of calls.
+
+Only complete weeks (collected after they ended, verified gap-free) feed the ranking and the calls.
+Incomplete weeks (collection gaps), dates_only and partial ones never do, and a call always compares
+two consecutive complete weeks.
 
 The rule (thresholds, poll matching, baselines) is fixed in TREND_RULE.md; RULE below must match it.
 
@@ -19,8 +28,9 @@ import json
 import math
 import os
 import sys
+import tempfile
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HISTORY = os.path.join(ROOT, "history", "stance_weekly.jsonl")
@@ -33,27 +43,48 @@ WINDOW_WEEKS = {"7": 1, "14": 2, "30": 4}         # dashboard lookback → numbe
 
 # --------------------------------------------------------------------------- weekly history
 
+def shift(week: str, n: int) -> str:
+    """The week start `n` weeks after `week` (ISO dates of Mondays)."""
+    return (date.fromisoformat(week) + timedelta(days=7 * n)).isoformat()
+
+
 def series(lines: list[dict], roster: str = "2027", backend: str = "lexicon") -> dict:
-    """{"weeks": [week_start, ...] oldest first, "complete": [...], "current": week or None,
-        "by": {week: {candidate: line}}} for one roster and classifier."""
+    """One roster and classifier's weeks, oldest first:
+        weeks      every stored week          complete    verified gap-free weeks (frozen)
+        finished   every week no longer running (complete, incomplete or dates_only)
+        gaps       finished weeks that aren't complete: {week: coverage}
+        current    the running (partial) week after the last finished one, or None
+        by         {week: {candidate: line}}"""
     import trend_history as th
     by = defaultdict(dict)
     for l in lines:
         if l.get("roster") == roster and l.get("backend") == backend and l.get("method") == th.METHOD:
             by[l["week_start"]][l["candidate"]] = l
     weeks = sorted(by)
-    complete = [w for w in weeks if all(x["coverage"] == "complete" for x in by[w].values())]
-    partial = [w for w in weeks if w not in complete]
-    current = partial[-1] if partial and (not complete or partial[-1] > complete[-1]) else None
-    return {"weeks": weeks, "complete": complete, "current": current, "by": dict(by)}
+    cov = {w: ("complete" if all(x["coverage"] == "complete" for x in by[w].values())
+               else "partial" if any(x["coverage"] == "partial" for x in by[w].values())
+               else "incomplete" if any(x["coverage"] == "incomplete" for x in by[w].values())
+               else "dates_only") for w in weeks}
+    complete = [w for w in weeks if cov[w] == "complete"]
+    finished = [w for w in weeks if cov[w] != "partial"]
+    partial = [w for w in weeks if cov[w] == "partial"]
+    current = partial[-1] if partial and (not finished or partial[-1] > finished[-1]) else None
+    return {"weeks": weeks, "complete": complete, "finished": finished, "current": current,
+            "gaps": {w: cov[w] for w in finished if cov[w] != "complete"}, "by": dict(by)}
 
 
 def ranking(S: dict, n_weeks: int) -> dict:
-    """Candidates ranked by unique commenters over the last `n_weeks` complete weeks (commenter-weeks:
-    one person commenting in two weeks counts twice). Share interval: 90 % Wilson on commenters/total."""
-    weeks = S["complete"][-n_weeks:]
+    """Candidates ranked by unique commenters over the complete weeks among the last `n_weeks`
+    calendar weeks ending at the latest finished week (commenter-weeks: one person commenting in two
+    weeks counts twice). Weeks in that range that were never collected, had collection gaps or are
+    unverified are left out and listed. Share interval: 90 % Wilson on commenters/total."""
+    last = S["finished"][-1] if S["finished"] else None
+    span = [shift(last, -k) for k in range(n_weeks - 1, -1, -1)] if last else []
+    weeks = [w for w in span if w in S["complete"]]
+    left_out = {w: S["gaps"].get(w, "missing") for w in span if w not in weeks}
     if not weeks:
-        return {"weeks": [], "state": "empty", "rows": [], "total": 0}
+        return {"weeks": [], "span": span, "state": "empty", "rows": [], "total": 0, "left_out": left_out,
+                "reason": {"complete": 0, "of": n_weeks} if span else None}
     cands = sorted({c for w in weeks for c in S["by"][w]})
     totals = {c: sum(S["by"][w].get(c, {}).get("commenters", 0) for w in weeks) for c in cands}
     n = sum(totals.values())
@@ -71,8 +102,8 @@ def ranking(S: dict, n_weeks: int) -> dict:
     for i, r in enumerate(rows, 1):
         r["rank"] = i
     state = "complete" if len(weeks) == n_weeks else "partial"
-    return {"weeks": weeks, "state": state, "rows": rows, "total": n,
-            "reason": None if state == "complete" else f"{len(weeks)} semaine(s) complète(s) sur {n_weeks}"}
+    return {"weeks": weeks, "span": span, "state": state, "rows": rows, "total": n, "left_out": left_out,
+            "reason": None if state == "complete" else {"complete": len(weeks), "of": n_weeks}}
 
 
 def _wilson(k: int, n: int, z: float) -> tuple[float, float]:
@@ -83,12 +114,20 @@ def _wilson(k: int, n: int, z: float) -> tuple[float, float]:
     return max(0.0, c - h), min(1.0, c + h)
 
 
+def pairs(S: dict) -> list[tuple[str, str]]:
+    """Every pair of consecutive complete weeks, oldest first: a call never spans a gap."""
+    return [(shift(w, -1), w) for w in S["complete"] if shift(w, -1) in S["complete"]]
+
+
 def calls(S: dict, upto: str | None = None, rule: dict = RULE) -> dict | None:
-    """Direction calls from the two complete weeks ending at `upto` (default: the latest)."""
-    comp = [w for w in S["complete"] if upto is None or w <= upto]
-    if len(comp) < 2:
-        return None
-    w1, w2 = comp[-2], comp[-1]
+    """Direction calls from the latest pair of consecutive complete weeks whose later week is at or
+    before `upto` (default: any). None when there is no such pair."""
+    ok = [p for p in pairs(S) if upto is None or p[1] <= upto]
+    return pair_calls(S, *ok[-1], rule=rule) if ok else None
+
+
+def pair_calls(S: dict, w1: str, w2: str, rule: dict = RULE) -> dict:
+    """The calls comparing week `w2` with the week before it, `w1`."""
     out = []
     for c in sorted(set(S["by"][w1]) | set(S["by"][w2])):
         a, b = S["by"][w1].get(c), S["by"][w2].get(c)
@@ -117,19 +156,45 @@ def read_jsonl(path: str) -> list[dict]:
         return [json.loads(x) for x in f if x.strip()]
 
 
+def prune_log(log: str, now: datetime) -> int:
+    """Remove calls made trend_history.KEEP_DAYS (4 weeks) or more before `now`, keeping every other
+    line byte for byte. Returns the number removed."""
+    import trend_history as th
+    if not os.path.isfile(log):
+        return 0
+    limit = now - timedelta(days=th.KEEP_DAYS)
+    with open(log, encoding="utf-8", newline="") as f:
+        raw = [x for x in f if x.strip()]
+    keep = [x for x in raw if (t := th.parse_ts(json.loads(x).get("made_at"))) is not None and t > limit]
+    if len(keep) < len(raw):
+        d = os.path.dirname(os.path.abspath(log))
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".predictions.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.writelines(keep)
+        os.replace(tmp, log)
+    return len(raw) - len(keep)
+
+
 def predict(history: str = HISTORY, log: str = PREDICTIONS, roster: str = "2027", backend: str = "lexicon",
             now: datetime | None = None) -> dict:
-    """Append the calls of the newest frozen week pair to the log, once. Never rewrites the file:
-    existing lines are left byte for byte, new ones are appended."""
+    """Log the calls of the week that has just ended, once, if it and the week before are complete.
+    Calls are only ever made for the latest week, never backdated: a week repaired or backfilled
+    later doesn't get calls. Lines are only appended, except that calls 4 weeks old are removed."""
     import trend_history as th
+    now = now or datetime.now(timezone.utc)
+    expired = prune_log(log, now)
+    last_week = th.week_start(th.week_start(now) - timedelta(hours=12)).date().isoformat()
     S = series(th.read_history(history), roster, backend)
-    C = calls(S)
+    if last_week not in S["complete"]:
+        status = "latest_week_not_complete" if last_week in S["gaps"] else "not_enough_weeks"
+        return {"status": status, "appended": 0, "week": last_week, "expired": expired}
+    C = calls(S, upto=last_week)
     if C is None:
-        return {"status": "not_enough_weeks", "appended": 0}
+        return {"status": "not_enough_weeks", "appended": 0, "week": last_week, "expired": expired}
     key = (C["based_on"][1], C["rule"], roster, backend)
     if any((p["based_on"][1], p["rule"], p["roster"], p["backend"]) == key for p in read_jsonl(log)):
-        return {"status": "already_logged", "appended": 0, "week": C["based_on"][1]}
-    made_at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        return {"status": "already_logged", "appended": 0, "week": C["based_on"][1], "expired": expired}
+    made_at = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
     with open(log, "a", encoding="utf-8", newline="\n") as f:
         for r in C["calls"]:
@@ -137,7 +202,8 @@ def predict(history: str = HISTORY, log: str = PREDICTIONS, roster: str = "2027"
                                 "backend": backend, "candidate": r["candidate"], "call": r["call"],
                                 "delta": r["delta"], "share": r["share"], "expressed": r["expressed"]},
                                ensure_ascii=False, sort_keys=True) + "\n")
-    return {"status": "logged", "appended": len(C["calls"]), "week": C["based_on"][1], "made_at": made_at}
+    return {"status": "logged", "appended": len(C["calls"]), "week": C["based_on"][1], "made_at": made_at,
+            "expired": expired}
 
 
 # --------------------------------------------------------------------------- polls and scoring
@@ -234,12 +300,12 @@ def track_record(log_lines: list[dict], polls: list, roster: str = "2027", backe
 
 
 def retrospective(S: dict, polls: list) -> dict:
-    """The same rule applied after the fact to earlier frozen week pairs; each pair's calls are dated
-    at the end of its latest week (Monday 00:00 Paris). Shown separately from the live record."""
+    """The same rule applied after the fact to every pair of consecutive complete weeks; each pair's
+    calls are dated at the end of its latest week (Monday 00:00 Paris). Shown apart from the live record."""
     import trend_history as th
     out = []
-    for i in range(1, len(S["complete"])):
-        C = calls(S, upto=S["complete"][i])
+    for w1, w2 in pairs(S):
+        C = pair_calls(S, w1, w2)
         end = th.week_end(datetime.combine(date.fromisoformat(C["based_on"][1]), datetime.min.time(), tzinfo=th.PARIS))
         out.append({**score(C["calls"], end, polls), "based_on": C["based_on"], "rule": C["rule"]})
     return {"sets": out, "summary": tally(out)}
@@ -258,12 +324,22 @@ def payload(history: str = HISTORY, log: str = PREDICTIONS, polls_csv: str = POL
     ser = {c: [{"week": w, **{k: S["by"][w][c].get(k) for k in ("support_share_shrunk", "interval90", "expressed",
                                                                   "commenters", "coverage")}}
                for w in weeks if c in S["by"][w]] for c in names}
+    C = calls(S)
+    latest = S["finished"][-1] if S["finished"] else None
+    if C is None:
+        calls_note = {"status": "not_enough_weeks"}
+    elif latest and C["based_on"][1] != latest:     # the latest finished week isn't usable: say which week blocks it
+        blocked = latest if latest in S["gaps"] else shift(latest, -1)
+        calls_note = {"status": "stale", "week": latest, "blocked_by": blocked,
+                      "coverage": S["gaps"].get(blocked, "missing")}
+    else:
+        calls_note = {"status": "ok"}
     return {
-        "rule": RULE, "roster": roster, "backend": backend,
-        "weeks": weeks, "complete_weeks": S["complete"], "current_week": S["current"],
+        "rule": RULE, "roster": roster, "backend": backend, "keep_days": th.KEEP_DAYS,
+        "weeks": weeks, "complete_weeks": S["complete"], "current_week": S["current"], "gaps": S["gaps"],
         "rankings": {w: ranking(S, k) for w, k in WINDOW_WEEKS.items()},
         "series": ser,
-        "calls": calls(S),
+        "calls": C, "calls_note": calls_note,
         "live": track_record(read_jsonl(log), polls, roster, backend),
         "retrospective": retrospective(S, polls),
         "polls_used": len(polls),
@@ -319,7 +395,9 @@ def main(argv=None) -> int:
         r = predict(args.history, args.log)
         print({"logged": f"logged {r['appended']} calls for the week of {r.get('week')} at {r.get('made_at')}",
                "already_logged": f"calls for the week of {r.get('week')} already logged",
-               "not_enough_weeks": "fewer than 2 complete weeks: no call yet"}[r["status"]], file=sys.stderr)
+               "latest_week_not_complete": f"the week of {r.get('week')} has collection gaps: no call this week",
+               "not_enough_weeks": f"the week of {r.get('week')} and the one before aren't both complete: no call"}[r["status"]]
+              + f"; {r['expired']} call(s) older than 4 weeks removed", file=sys.stderr)
         return 0
     if args.cmd == "dashboard":
         sm = build(args.html, args.summary, args.history, args.log, args.polls_csv, args.backtest)

@@ -60,6 +60,16 @@ The tab is built to take more elections later: the 2024 European and legislative
 
 **Tests.** `python test_lookback_backtest.py` covers the report, window boundaries, missing data and window switching. The navigation check drives the page in jsdom when Node and `jsdom` are installed (`npm install jsdom`), and is skipped otherwise.
 
+## Languages: English, Français, 简体中文 (#38)
+
+The dashboard opens in **English**. The switch at the top right changes every part of both tabs to French or Simplified Chinese: navigation, charts and tooltips, table headings, dates and numbers (`12.3%` / `12,3 %`, `Apr 8, 2022` / `8 avr. 2022` / `2022年4月8日`), coverage and missing-data states, methodology and caveats. Candidate names, channel names, source links and original video titles stay as they are.
+
+- **Shareable links.** `?lang=en`, `?lang=fr` or `?lang=zh-CN`, optionally with `?window=7|14|30`, and `#historique` for the backtests tab, e.g. `https://election.xiaowang.dev/?lang=en&window=14#historique`. Switching language keeps the current tab and window and updates the address.
+- **Remembered choice.** A language picked with the switch is kept for the next visit (browser storage). A `?lang=` link wins over it without replacing it.
+- **One catalog.** All text lives in `i18n.py`, used by the server-rendered reference-poll card and embedded in the page for everything the browser draws, so the page stays self-contained and offline. A few sentences the pipeline writes in French (a window's "not collected" reason, a backtest's unavailable outputs) are listed there as `data.*` messages; their French text must match the pipeline's word for word, and `test_i18n.py` checks that it does. To add text, add one entry with all three languages and the same `{placeholders}`.
+
+**Tests.** `python test_i18n.py` checks the catalog and, with Node and `jsdom`, drives the page: a fresh English visit, switching language on either tab and window, reloads, returning visitors, direct links, the missing-data dashboards and a phone-width layout.
+
 ## Publishing on Cloudflare (#13)
 
 The public site is **https://election.xiaowang.dev**: a Cloudflare Worker that serves static files only (`wrangler.jsonc`, no Worker code). The apex site at `xiaowang.dev` is untouched. Visitors see both tabs without signing in.
@@ -68,7 +78,7 @@ The public site is **https://election.xiaowang.dev**: a Cloudflare Worker that s
 
 It refuses to publish in these cases, and the last good dashboard stays online:
 - the run failed;
-- the dashboard lacks either tab or the lookback selector;
+- the dashboard lacks either tab, the lookback selector or the language switch;
 - the page contains an API key, the value of a secret environment variable, comment text, commenter identifiers or an e-mail address.
 
 Collected videos, comments, stance labels and `run.log` never leave the runner, and the workflow uploads only `site/public`.
@@ -91,7 +101,7 @@ Collected videos, comments, stance labels and `run.log` never leave the runner, 
 5. **Configure GitHub Actions.** In Settings → Environments, create `production` and add `YOUTUBE_API_KEY`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (Workers & Pages → Account details). Restrict deployments to `main`. Leave required reviewers off for unattended weekly updates.
 6. **Run the first deployment.** After merging to `main`, open Actions → Dashboard → Run workflow and use `main`. The Worker attaches `election.xiaowang.dev` as its custom domain. Verify the dashboard loads over HTTPS and check the cutoff in the run summary.
 7. **Scheduled runs.** The same workflow runs every Monday at 05:23 UTC. A failed run leaves the previous dashboard online.
-8. **Historical tab in CI.** The runner has no saved backtest unless `backtests/pres2022.json` is committed. Build it once (see "Dashboard tabs and lookback windows") and commit it; it holds aggregates only. Without it, the tab shows official results and the uniform baseline.
+8. **Historical tab in CI.** In GitHub Actions → **Dashboard** → **Run workflow**, enable **Collect and publish the 2022 historical backtest**. The first run uses date-bounded search for France 24, franceinfo, and BFMTV, with fixed search and comment page limits. Coverage gaps are shown in the historical tab. Later runs reuse the saved aggregate report from a successful publication build. You can also build and commit `backtests/pres2022.json` manually (see “Dashboard tabs and lookback windows”). Raw videos and comments from CI stay on the runner. Without a saved report, the tab shows official results and the uniform baseline.
 
 **Rollback** to the last good dashboard. Either list versions with `npx wrangler deployments list --env production` and run `npx wrangler rollback <version-id> --env production`, or download the `site-production-<run>` artifact (kept 90 days) into `site/public` and run `npx wrangler deploy --env production`.
 
@@ -238,51 +248,93 @@ Commenters aren't a representative sample of voters. Brigading, bots and sarcasm
 
 ## Weekly stance history (#32)
 
-The trend charts and weekly direction calls (#33, #34) need per-candidate support week after week, for months. The comments behind those numbers can't be kept that long: the YouTube API terms require collected data to be refreshed or deleted within 30 days. So the project keeps only **weekly aggregates** in `history/stance_weekly.jsonl`, committed to the repository. These are counts of commenters per candidate and stance, with no comment text, commenter or comment IDs, or anything else that identifies a person. The dashboard can be rebuilt from this file at any time without calling the API.
+The trend charts and weekly direction calls (#33, #34) need per-candidate support week after week. The project keeps only **weekly aggregates** in `history/stance_weekly.jsonl`: counts of commenters per candidate and stance, with no comment text, commenter or comment IDs, or anything else that identifies a person. The file is never committed. The **Stance trends** workflow restores it from its previous run's artifact, updates it and saves it again (see "Data retention" below).
 
 **Each week is collected once, then frozen.**
-- **Finished weeks:** a week runs Monday 00:00 to Sunday 24:00, Paris time. After it ends, it's collected once and marked *complete*. From then on, no run recounts it, so a direction call made from it can never change.
+- **Finished weeks:** a week runs Monday 00:00 to Sunday 24:00, Paris time. After it ends, it's collected once and frozen. While it's kept, no run recounts it, so a direction call made from it can't change.
 - **The current week** is collected on every daily run, from Monday 00:00 to now. It's marked *partial* and replaced by each later run, until it's frozen on the Monday after.
-- **Catching up:** by default a run collects only the current week, plus any finished week that isn't frozen yet: last week on Monday, or up to 4 weeks after missed runs.
+- **Catching up:** by default a run collects only the current week, plus any finished week collected since the last run: last week on Monday, or up to 4 weeks after missed runs.
+- **Repairing gaps:** a week collected with gaps (`incomplete`, below) isn't recounted daily. Run a backfill (`--weeks N`) to revisit it: a gap-free recount replaces it.
 
 ```powershell
-python trend_history.py collect --weeks 4    # one-time backfill: the last 4 finished weeks and this week
+python trend_history.py collect --weeks 4    # backfill: the last 4 finished weeks and this week
 python trend_history.py collect              # daily: freeze last week if needed, refresh this week
 ```
 
-The **Stance trends** GitHub workflow (`.github/workflows/trends.yml`) runs `collect` daily at 04:47 UTC and commits only the history file. For the one-time backfill, run it by hand from the Actions tab with **weeks** = 4. It needs `YOUTUBE_API_KEY` in the `production` environment, and GitHub Actions must be allowed to push to `main` (Settings → Actions → General → Workflow permissions, plus any branch protection rule).
+The workflow (`.github/workflows/trends.yml`) runs `collect` daily at 04:47 UTC. For a backfill, run it by hand from the Actions tab with **weeks** = 4. It needs `YOUTUBE_API_KEY` in the `production` environment. It only reads the repository and never pushes.
+
+**Coverage.** Each line's `coverage` says how far its counts can be trusted:
+
+| `coverage` | Meaning | Frozen? |
+|---|---|---|
+| `partial` | The week was still running at collection time, or the collection began after the week's 7-day video lookback. | No, replaced by every later count |
+| `complete` | The week had ended, and the collection is verified to have no gaps. Every channel resolved, no channel hit the video cap, and every comment walk serving the week reached its Monday. A complete line with 0 commenters is a **verified zero**. | Yes |
+| `incomplete` | The week had ended, but the collection had gaps. `gaps` lists them: `channels_missing`, `channels_capped`, `videos_truncated`. Treat these weeks as unavailable, not as low counts. | No. Daily runs don't recount it. A manual backfill (`--weeks N`) does, even when a newer week is complete, and a gap-free recount replaces it. A recount with gaps doesn't. |
+| `dates_only` | The week had ended, but the counts came from saved files (`update`) without a collection report, so gaps are unknown. | No |
+
+Every week a run collects gets one line per roster candidate, zeros included. A week missing from the file was never collected, or has expired. A truncated comment walk counts as a gap only for the weeks it didn't reach back to, so a busy video can make an older week incomplete without affecting the current one.
 
 **What a week counts:**
 - **Comments** posted in the week, on videos published that week or in the 7 days before. Every week is then counted from the same kind of video set. Only videos about a candidate have their comments fetched, newest first, stopping at the earliest week needed.
 - **Commenters:** one stance per commenter, candidate and week (the majority of their comments that week; ties → neutral). Over several weeks these add up to commenter-weeks: weekly totals can't tell whether two weeks' commenters are the same person, by design.
 - **Shrunk support share:** (supportive + 20 × 0.5) / (supportive + critical + 20), with its 90 % interval. The pull is towards a fixed 50 %, so a small candidate's trend is never driven by the other candidates. Raw counts are stored too, so any other rule can be recomputed.
 
-**Each line** (one per week, candidate, roster and classifier) also records coverage, the collection window, how many of the week's videos were cut by the comment page cap (`--max-pages`, 20 pages of 100 by default), channels cut by the video cap, and the git commit.
+**Each line** (one per week, candidate, roster and classifier) also records the collection window and time, the videos serving the week and how many were cut by the comment page cap (`--max-pages`, 20 pages of 100 by default), missing and capped channels, and the git commit.
 
-**Quota:** a daily run reads two weeks of uploads per channel and the comments posted since Monday on videos about a candidate, typically a few hundred units. The backfill reads five weeks of uploads and pages back through newer comments to reach older weeks, so it costs more; run it once.
+**Quota:** a daily run reads two weeks of uploads per channel and the comments posted since Monday on videos about a candidate, typically a few hundred units. A backfill reads five weeks of uploads and pages back through newer comments to reach older weeks, so it costs more.
 
-`trend_history.py update` adds weeks from saved `stance_labels.json` and `videos.json` files without calling the API (used by the tests).
+`trend_history.py update` adds weeks from saved `stance_labels.json` and `videos.json` files without calling the API. Its lines are `dates_only` unless you pass a collection report with `--collection` (`{"channels_missing": [], "channels_capped": [], "truncated": {}}`).
+
+### Data retention
+
+**Decision: each week's aggregates are saved in `history/stance_weekly.jsonl` and removed 4 weeks (28 days) after they were collected. Every stored copy stays within the 30-day limit on stored YouTube API data.**
+
+The YouTube API Services [Developer Policies](https://developers.google.com/youtube/terms/developer-policies) don't grant indefinite storage of aggregates, so the project doesn't assume it:
+- **III.E.4** limits stored Non-Authorized Data, which includes public comments and statistics retrieved without user credentials, to 30 calendar days. After that it must be deleted or refreshed.
+- **III.E.2** restricts aggregating API Data, and **III.E.4.h** restricts creating new or derived metrics from it. Where such metrics are shown, it requires a clear disclosure that they are not from YouTube. Section L's extra storage and metrics allowances apply only to audited developers with explicit permission, which this project doesn't have.
+
+**How it's enforced:**
+- Each line records when its source data was collected (`collection.as_of`).
+- Every write removes lines collected 4 weeks (28 days) or more before the current collection (`trend_history.KEEP_DAYS`).
+- The workflow artifact holding the file expires after 2 days (`ARTIFACT_DAYS`, `retention-days: 2`), so no stored copy is older than 30 days.
+- `history/` is git-ignored, and the workflow can't push, so no copy survives in git history.
+- The direction calls (`history/predictions.jsonl`, #34) travel in the same artifact, and each call is removed 4 weeks after it was made.
+- The published page embeds the weekly totals and calls, so the Dashboard workflow keeps each published site as a rollback artifact for 2 days only.
+- If the daily run stops for more than 2 days, the history expires and the next run starts a new one. Collecting a week again then counts as the refresh the terms allow.
+
+**What this means for trends:** a trend spans about the last four finished weeks plus the current one, not the whole campaign. #33 and #34 should plan their charts and direction calls around that window. Any page that shows these numbers needs the "not from YouTube" disclosure (III.E.4.h). Revisit this decision only after a policy review or explicit permission from YouTube.
 
 ## Stance trends and direction calls on the dashboard (#34)
 
-The published dashboard is built **only from data stored in the repository**, so a deploy never calls the YouTube API:
+The published dashboard is built **only from stored data**, so a deploy never calls the YouTube API. The data is the weekly totals and logged calls in `history/` and the polls in `polls_2027.csv`:
 
 ```powershell
 python pipeline.py --from-history          # what the Dashboard workflow publishes
 python trends.py show                       # this week's calls and the track record, in the terminal
 ```
 
-**What the "Perspectives 2027" tab shows in this mode:**
-- **Commenters per candidate:** the ranking by unique commenters over the last 1, 2 or 4 complete weeks (the *Période* selector). A commenter counts once per candidate and week.
-- **Qui monte, qui baisse:** each candidate's change in shrunk support share between the last two complete weeks. It's up or down beyond ±3 points; with fewer than 20 commenters taking a side in either week, the data counts as insufficient. Next to it, small weekly charts per candidate, with the current week shown as provisional.
-- **Nos appels vs le dernier sondage:** each Monday, when a week is frozen, `trends.py predict` appends that week's up/down/stable calls to `history/predictions.jsonl`, an append-only file committed by the Stance trends workflow. Each set of calls is then checked against the first poll whose fieldwork **starts after** the call. It's compared with the same polling firm's previous poll with the same candidates, and a move counts beyond ±1 point. Two baselines are scored on the same calls:
+The page is in English by default, with French and Simplified Chinese one click away. Its text comes from the shared catalog in `i18n.py`.
+
+**What the "2027 outlook" tab shows in this mode:**
+- **Commenters per candidate:** the ranking by unique commenters over the last 1, 2 or 4 weeks (the *Period* selector), ending at the latest finished week. A commenter counts once per candidate and week. Only **complete** weeks count. A week in the range that was never collected, had collection gaps (`incomplete`) or is unverified (`dates_only`) is left out and named on the page.
+- **Who is going up, who is going down:** each candidate's change in shrunk support share between two **consecutive** complete weeks. It's up or down beyond ±3 points. With fewer than 20 commenters taking a side in either week, the data counts as insufficient. If last week, or the week before, isn't complete, the page says there's no call this week and which week blocks it, and shows the latest consecutive pair. Next to it are small weekly charts per candidate. The current week is shown as provisional, and a week that isn't complete breaks the line.
+- **Our calls vs the latest poll:** each Monday, when the week that just ended and the week before are both complete, `trends.py predict` logs that week's up/down/stable calls to `history/predictions.jsonl`. Each set of calls is checked against the first poll whose fieldwork **starts after** the call. It's compared with the same polling firm's previous poll with the same candidates, and a move counts beyond ±1 point. Two baselines are scored on the same calls:
   - **stable:** nothing moves;
   - **momentum:** the poll keeps moving the way it last moved.
-- **Retrospective check:** the same rule applied to earlier weeks. It's labelled as computed after the fact and kept apart from the live record, because those calls weren't published in advance.
+- **Retrospective check:** the same rule applied to every stored pair of consecutive complete weeks. It's labelled as computed after the fact and kept apart from the live record, because those calls weren't published in advance.
+- **"Not from YouTube":** the page says these figures are calculated by the project and are not from YouTube (Developer Policies III.E.4.h).
 
 **The rule is fixed in [TREND_RULE.md](TREND_RULE.md):** thresholds, poll matching and baselines. Changing it means a new rule version, and logged calls keep the version they were made with.
 
-**Order of operations:** collect the history first (`trend_history.py collect --weeks 4`, then the daily workflow). The first calls appear on the Monday a second complete week is frozen. Until then the page says so, rather than showing anything else.
+**Storage:** the calls log travels with the weekly totals in the `stance-history` workflow artifact and is never committed. Each call is removed 4 weeks after it was made (see "Data retention"), so the live track record covers the last four weeks of calls.
+
+**Workflows:**
+- **Stance trends** collects, runs `trends.py predict`, and saves the artifact.
+- A successful run triggers **Dashboard**. It downloads that run's artifact, builds with `--from-history` and deploys. It also runs daily as a fallback, using the latest artifact.
+
+Neither workflow pushes to the repository. Publishing doesn't use `YOUTUBE_API_KEY`; only the manual 2022 backtest refresh does.
+
+**Order of operations:** run **Stance trends** by hand once with **weeks = 4**, then let the daily schedule run. The first live call is logged on the first Monday when the week that just ended and the week before are both complete. Until then the page says no call has been logged.
 
 The views-based page (attention from video views, calibration, vote estimate) is still built by `python pipeline.py` with a fresh collection, for local analysis.
 

@@ -7,7 +7,7 @@ any value below starts a new rule version; calls already logged keep the version
 **Rule version:** `trend-rule-v1`
 
 ## The call (YouTube side)
-- **Inputs:** the two most recent **complete** (frozen) weeks in `history/stance_weekly.jsonl`, for the 2027 roster and the lexicon classifier.
+- **Inputs:** two **consecutive complete** weeks in `history/stance_weekly.jsonl`, for the 2027 roster and the lexicon classifier. A complete week was collected after it ended and verified to have no collection gaps (#32). Weeks marked `incomplete` (collection gaps), `dates_only` (unverified) or `partial` never feed a call. A call never spans a missing or incomplete week.
 - **Signal:** per candidate, Δ = shrunk support share (latest week) − shrunk support share (week before).
 - **Call:**
   - **up** if Δ ≥ +0.03 (3 points of support share);
@@ -16,8 +16,9 @@ any value below starts a new rule version; calls already logged keep the version
 - **Insufficient data:** fewer than **20** commenters taking a side in either week. No call is made and it isn't scored.
 
 ## When a call is made
-- **Live calls:** `trends.py predict` runs after each daily collection. When a new week has just been frozen, it appends that week's calls to `history/predictions.jsonl`, stamped with the time they were made (`made_at`).
-- **Never edited:** the file is append-only. A call is never edited or removed, and git history shows when each was added.
+- **Live calls:** `trends.py predict` runs after each daily collection. When **the week that has just ended** and the week before are both complete, it appends that week's calls to `history/predictions.jsonl`, once, stamped with the time they were made (`made_at`).
+- **No call this week:** if the week that just ended, or the week before, isn't complete, no call is logged for it. An older pair is never logged late. If a backfill repairs last week later, its calls are logged then, stamped with that later time, and only polls starting after it can score them.
+- **Never edited:** a logged call is never changed. The file only grows, except that each call is removed **4 weeks (28 days) after it was made**. The file lives in the same short-lived workflow artifact as the weekly totals, never in git (README, "Data retention"). So the live track record covers the calls of the last four weeks.
 
 ## The check (poll side)
 - **Target poll:** the first first-round poll whose fieldwork **starts after the day of `made_at`** (strictly later date). A poll already in the field when the call was made is never used.
@@ -33,8 +34,12 @@ any value below starts a new rule version; calls already logged keep the version
 - **Poll momentum:** predict the direction of the same firm's previous move (the previous poll against the one before it, same line-up). A pair without an earlier move has no momentum call and counts as a miss for that baseline.
 
 ## Retrospective check (not part of the live record)
-- **What:** the dashboard also applies the same rule to earlier frozen week pairs and scores them against later polls. These calls are computed after the fact, from weeks collected later, so they're shown separately and labelled "calculé après coup". Only the live record counts as a test.
+- **What:** the dashboard also applies the same rule to every stored pair of consecutive complete weeks and scores them against later polls. These calls are computed after the fact, from weeks collected later, so they're shown separately and labelled "calculé après coup". Only the live record counts as a test.
 
 ## Known limits
 - **Not a sample of voters:** YouTube commenters aren't representative, and the comments fetched are a sample of each video's comments (a page cap applies).
 - **Few polls:** they're published irregularly and 1-point moves are often within the margin of error. Many weeks will have no scorable call, and a hit rate over a handful of calls is noise.
+- **Four weeks only:** weekly totals and calls are kept 4 weeks, so neither the trend charts nor the track record span the whole campaign.
+- **Not YouTube data:** these are the project's own derived figures. Every page that shows them says they're not from YouTube (YouTube API Developer Policies III.E.4.h).
+
+_No live call had been logged when this rule was amended (consecutive complete weeks, the week just ended only, 4-week retention), so the version stays `trend-rule-v1`._
