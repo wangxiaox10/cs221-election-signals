@@ -12,9 +12,12 @@
 #
 # Secrets live in the "production" GitHub environment (Settings → Environments):
 #   YOUTUBE_API_KEY        YouTube Data API key (only for a manual 2022 backtest refresh)
-#   CLOUDFLARE_API_TOKEN   least-privilege token: Account › Workers Scripts › Edit, plus
-#                          Zone › Workers Routes › Edit on xiaowang.dev
+#   CLOUDFLARE_API_TOKEN   least-privilege token: Account › Workers Scripts › Edit and
+#                          Account › D1 › Edit, plus Zone › Workers Routes › Edit on xiaowang.dev
 #   CLOUDFLARE_ACCOUNT_ID  the account that owns the Worker
+#
+# The digest signup Worker's own secrets (RESEND_API_KEY, SUBSCRIBER_HASH_KEY, …) are set once with
+# `wrangler secret put` and never pass through this workflow (README, "Weekly digest signup").
 name: Dashboard
 
 on:
@@ -58,6 +61,14 @@ jobs:
 
       - name: Install dependencies
         run: python -m pip install numpy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test the signup Worker
+        # D1 test double on node:sqlite; no network, no secrets, no real addresses
+        run: node --test --no-warnings 'worker/test/*.test.mjs'
 
       - name: Restore the last 2022 backtest
         if: inputs.refresh_2022_backtest != true
@@ -150,6 +161,15 @@ jobs:
           path: backtests/pres2022.json
           retention-days: 90
           if-no-files-found: error
+
+      - name: Apply D1 migrations
+        if: steps.publish.outputs.status == 'ready'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.170.0"
+          command: d1 migrations apply DB --remote --config wrangler.jsonc --env production
 
       - name: Deploy to Cloudflare
         id: deploy

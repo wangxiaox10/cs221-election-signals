@@ -16,6 +16,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 import i18n
+import signup
 
 MAX_SERIES = 8          # categorical palette has 8 slots; the rest fold into "Other"
 TREND_SERIES = 6
@@ -168,6 +169,7 @@ def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_
     catalog = json.dumps(i18n.catalog(), ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", title).replace("__LANG__", i18n.DEFAULT)
             .replace("__POLL_REFERENCE__", render_poll_reference(meta))
+            .replace("__SIGNUP__", signup.render_card(lang=i18n.DEFAULT))
             .replace("__I18N__", catalog).replace("__DATA__", payload))
 
 
@@ -477,7 +479,7 @@ select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--bor
  .tabs{width:100%}.tabs button{flex:1;min-height:44px;padding:8px 6px}.bar label{display:flex;gap:6px;align-items:center}
  select{min-height:40px}.tile .v{font-size:22px}}
 </style></head>
-<body><div class="viz-root"><div class="wrap" id="shell"></div><div class="wrap" id="app" role="tabpanel" aria-labelledby="tab-live"></div><div class="wrap" id="hist" role="tabpanel" aria-labelledby="tab-hist" hidden></div><div class="wrap" id="static-cards">__POLL_REFERENCE__</div><div class="tip" id="tip"></div></div>
+<body><div class="viz-root"><div class="wrap" id="shell"></div><div class="wrap" id="app" role="tabpanel" aria-labelledby="tab-live"></div><div class="wrap" id="hist" role="tabpanel" aria-labelledby="tab-hist" hidden></div><div class="wrap" id="static-cards">__POLL_REFERENCE__</div><div class="wrap" id="signup-wrap">__SIGNUP__</div><div class="tip" id="tip"></div></div>
 <script>
 const I18N = __I18N__;
 const ALL = __DATA__;
