@@ -298,6 +298,9 @@ def test_stored_history_pipeline_publish_digest_end_to_end():
     info = publish.assemble(run, site, now=datetime(2026, 11, 30, 7, 30, tzinfo=th.PARIS))
     assert info["status"] == "ready" and info["published_at"] == "2026-11-30T06:30:00Z"
     assert info["data_cutoff"] == "2026-11-29T23:00:00Z"
+    page = (site / "index.html").read_text(encoding="utf-8")
+    assert 'id="signup-form"' in page and 'action="/api/subscribe"' in page
+    assert "__SIGNUP__" not in page
     # the digest step, as the workflow calls it
     gh = d / "gh.txt"
     rc = digest.main(["--summary", str(run / "summary.json"), "--release", str(site / "release.json"),
