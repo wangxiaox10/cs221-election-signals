@@ -16,20 +16,22 @@ export function setup({ enabled = "true", now = new Date("2026-12-10T12:00:00Z")
   const env = { DB, SIGNUP_ENABLED: enabled, ...SECRETS, ...extraEnv,
     ASSETS: { fetch: async (req) => new Response(`asset ${new URL(req.url).pathname}`) } };
   // Fake Resend. `provider.reply(mail)` may return a status or throw; like the real API, a repeat
-  // Idempotency-Key that already succeeded is accepted without delivering again (`delivered` counts
-  // what would actually reach inboxes).
-  const delivered = [], keysDone = new Set();
+  // Idempotency-Key that already succeeded within the last 24 hours is accepted without delivering
+  // again; after that Resend has forgotten the key (`delivered` counts what would reach inboxes).
+  const delivered = [], keysDone = new Map();
   const provider = { reply: () => (resendOk ? 200 : 500) };
   const deps = {
     now: () => clock.now,
     fetch: async (url, init) => {
       const mail = { url, init, body: JSON.parse(init.body), key: init.headers["Idempotency-Key"] || null };
       sent.push(mail);
-      if (mail.key && keysDone.has(mail.key)) return new Response("{}", { status: 200 });
+      if (mail.key && keysDone.has(mail.key) && clock.now - keysDone.get(mail.key) < 24 * 3600 * 1000) {
+        return new Response("{}", { status: 200 });
+      }
       const status = provider.reply(mail);                  // may throw (network error, crash…)
       if (status < 300) {
         delivered.push(mail);
-        if (mail.key) keysDone.add(mail.key);
+        if (mail.key) keysDone.set(mail.key, clock.now.getTime());
       }
       return new Response("{}", { status });
     },

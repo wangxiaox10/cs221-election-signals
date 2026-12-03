@@ -195,9 +195,13 @@ Subscriber addresses never leave Cloudflare. After a successful weekly deploy, t
 
 **Exactly once.**
 - Before each e-mail, the sender claims the pair (edition, subscriber) in the `sends` table. Only the run that wins the claim sends.
+- **Opt-outs win:** the claim re-checks that the same subscription (id and start date) is still confirmed, and was confirmed before the upload. Someone who unsubscribes after the batch was selected, even if they then sign up again, is never mailed that edition.
 - If a run crashes after the provider accepted an e-mail, its claim goes stale after 15 minutes. The pair is then retried with the same Resend `Idempotency-Key`, so the provider drops the duplicate.
 - Provider errors are retried with backoff (10 minutes, doubling) up to 5 attempts. A 4xx answer (other than 429) fails at once.
-- When an edition is finished, `DIGEST_REPORT_TO` (or `DIGEST_REPLY_TO`) gets the counts: sent and failed. Never addresses.
+- **The 24-hour limit:** Resend only remembers an `Idempotency-Key` for 24 hours. So retries stop 23 hours after the pair's first attempt (`SEND.retryWindowMs`), for example after a long outage. Anything still unresolved then is never retried:
+  - a crashed claim, or one whose last attempt got a 5xx or no answer, becomes **`uncertain`**: it may or may not have arrived;
+  - one only refused with 429 becomes `failed`.
+- When an edition is finished, `DIGEST_REPORT_TO` (or `DIGEST_REPLY_TO`) gets the counts: sent, failed and uncertain. Never addresses.
 
 **Bounces and complaints.** In Resend › Webhooks, add `https://election.xiaowang.dev/api/webhooks/resend` with the events `email.bounced` and `email.complained`, then store its signing secret as `RESEND_WEBHOOK_SECRET`. A hard bounce or a complaint unsubscribes the address and deletes it.
 

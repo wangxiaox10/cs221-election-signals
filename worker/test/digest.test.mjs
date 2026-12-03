@@ -110,10 +110,10 @@ test("one copy per confirmed subscriber, in their language, with their own unsub
     assert.equal(s.DB.raw.prepare("SELECT COUNT(*) n FROM subscribers WHERE status = 'confirmed'").get().n, 2);
 
     // nothing more to send; the maintainer got counts, no addresses
-    assert.deepEqual(await sendPending(s.env, s.deps, later(s.clock.now, HOUR)), { sent: 0, retry: 0, failed: 0, cancelled: [], done: [] });
+    assert.deepEqual(await sendPending(s.env, s.deps, later(s.clock.now, HOUR)), { sent: 0, retry: 0, failed: 0, uncertain: 0, cancelled: [], done: [] });
     const reports = s.delivered.filter((m) => m.body.to[0] === REPORT_TO);
     assert.equal(reports.length, 1);
-    assert.equal(reports[0].body.subject, "digest 2026-12-14: sent 3, failed 0");
+    assert.equal(reports[0].body.subject, "digest 2026-12-14: sent 3, failed 0, uncertain 0");
     assert.ok(!addrs.some((a) => reports[0].body.text.includes(a)));
     assert.equal(s.DB.raw.prepare("SELECT status FROM editions").get().status, "done");
     // never to pending or unsubscribed
@@ -162,6 +162,75 @@ test("a crash halfway, a retry and overlapping runs still send one copy each", a
     const k2 = digests(s.sent).map((m) => m.key);
     assert.equal(k2.length, 6);
     assert.equal(new Set(k2).size, 6);
+  } finally { s.restore(); }
+});
+
+test("someone who unsubscribes after the batch was selected is never mailed", async () => {
+  const s = setup({ extraEnv: DIGEST_ENV });
+  try {
+    const [a, b, c] = await audience(s, 3);
+    s.clock.now = later(s.clock.now, HOUR);
+    assert.equal((await upload(s, edition())).status, 202);
+    const idOf = (addr) => s.DB.raw.prepare("SELECT id FROM subscribers WHERE email = ?").get(addr).id;
+    const [ia, ib] = [idOf(a), idOf(b)];
+    // the batch is selected; then, just before each claim, a opts out, and b opts out and signs up again
+    // (a new subscription: new created_at, confirmed after the upload)
+    s.hooks.before = (sql, args) => {
+      if (!sql.startsWith("INSERT INTO sends")) return;
+      if (args[1] === ia) s.DB.raw.prepare("UPDATE subscribers SET status = 'unsubscribed', email = '' WHERE id = ?").run(ia);
+      if (args[1] === ib) s.DB.raw.prepare("UPDATE subscribers SET created_at = ?, confirmed_at = ? WHERE id = ?")
+        .run(later(s.clock.now, MIN).toISOString(), later(s.clock.now, MIN).toISOString(), ib);
+    };
+    const r = await sendPending(s.env, s.deps, s.clock.now);
+    s.hooks.before = null;
+    assert.equal(r.sent, 1);
+    assert.deepEqual(Object.keys(perAddress(s.delivered)), [c]);
+    assert.equal(digests(s.sent).length, 1);                         // not even attempted for a or b
+    assert.equal(s.DB.raw.prepare("SELECT COUNT(*) n FROM sends WHERE subscriber_id IN (?, ?)").get(ia, ib).n, 0);
+    assert.deepEqual(r.done, ["2026-12-14"]);                         // neither is waited for
+  } finally { s.restore(); }
+});
+
+test("retries stop before Resend's 24-hour idempotency window; unclear outcomes are reported", async () => {
+  const s = setup({ extraEnv: DIGEST_ENV });
+  try {
+    const [a, b, c, d] = await audience(s, 4);
+    s.clock.now = later(s.clock.now, HOUR);
+    await upload(s, edition());
+    const start = s.clock.now;
+    // a: the provider accepts it, then the Worker dies before recording it (outcome unknown)
+    // b keeps getting 500 (unclear), c keeps getting 429 (refused outright), d: 500 then fine
+    const plan = { [b]: [500, 500], [c]: [429, 429], [d]: [500, 200] };
+    s.provider.reply = (m) => (plan[m.body.to[0]] && plan[m.body.to[0]].length ? plan[m.body.to[0]].shift() : 200);
+    s.hooks.before = (sql, args) => {
+      if (sql.startsWith("UPDATE sends SET status = 'sent'") && s.DB.raw.prepare("SELECT email FROM subscribers WHERE id = ?").get(args[1])?.email === a) {
+        throw new Error("Worker killed");
+      }
+    };
+    await assert.rejects(sendPending(s.env, s.deps, s.clock.now), /Worker killed/);
+    s.hooks.before = null;
+    await sendPending(s.env, s.deps, s.clock.now);                     // b, c, d get their first attempt
+    // retries inside the window still happen, with the same key: d gets through, b and c fail again
+    const w = await sendPending(s.env, s.deps, later(start, SEND.backoffMs));
+    assert.deepEqual([w.sent, w.retry], [1, 2]);
+    // then the sender is down for 25 hours: Resend has forgotten the keys, so nothing is retried
+    s.clock.now = later(start, 25 * HOUR);
+    const r = await sendPending(s.env, s.deps, s.clock.now);
+    assert.deepEqual([r.sent, r.uncertain, r.failed], [0, 2, 1]);
+    const st = Object.fromEntries(s.DB.raw.prepare("SELECT x.status, x.error, s.email FROM sends x JOIN subscribers s ON s.id = x.subscriber_id").all()
+      .map((x) => [x.email, `${x.status}/${x.error}`]));
+    assert.deepEqual(st, { [a]: "uncertain/crashed", [b]: "uncertain/500", [c]: "failed/429", [d]: "sent/null" });
+    // a was delivered exactly once: no second copy after the window
+    assert.equal(digests(s.sent).filter((m) => m.body.to[0] === a).length, 1);
+    assert.equal(perAddress(s.delivered)[a], 1);
+    // the edition is finished and the report names the uncertain deliveries (counts only)
+    assert.deepEqual(r.done, ["2026-12-14"]);
+    const rep = s.delivered.find((m) => m.body.to[0] === REPORT_TO);
+    assert.equal(rep.body.subject, "digest 2026-12-14: sent 1, failed 1, uncertain 2");
+    assert.match(rep.body.text, /Uncertain deliveries may or may not have arrived/);
+    assert.ok(![a, b, c, d].some((x) => rep.body.text.includes(x)));
+    // at exactly 23 hours a stale claim is no longer retried either
+    assert.equal(SEND.retryWindowMs, 23 * HOUR);
   } finally { s.restore(); }
 });
 
@@ -293,7 +362,7 @@ test("provider errors: retried with backoff, permanent ones and the attempt cap 
     for (let i = 0; i < 4; i++) { t = later(t, wait); wait *= 2; await sendPending(s.env, s.deps, t); }
     assert.deepEqual(st(), { [a]: "sent/2/null", [b]: "failed/1/422", [c]: `failed/${SEND.maxAttempts}/500` });
     const rep = s.delivered.find((m) => m.body.to[0] === REPORT_TO);
-    assert.equal(rep.body.subject, "digest 2026-12-14: sent 1, failed 2");
+    assert.equal(rep.body.subject, "digest 2026-12-14: sent 1, failed 2, uncertain 0");
   } finally { s.restore(); }
 });
 

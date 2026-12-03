@@ -35,6 +35,9 @@ export const SEND = {
   batch: 40,                        // e-mails per run (Workers subrequest limits); DIGEST_BATCH overrides
   maxAttempts: 5,
   staleClaimMs: 15 * 60 * 1000,
+  // Resend remembers an Idempotency-Key for 24 hours; retries stop an hour before that, so a retry
+  // can never be delivered as a second copy. What's still unresolved then is reported, not retried.
+  retryWindowMs: 23 * 3600 * 1000,
   backoffMs: 10 * 60 * 1000,        // doubles per attempt
   maxBackoffMs: 6 * 3600 * 1000,
 };
@@ -156,13 +159,15 @@ async function counts(db, editionId) {
 }
 
 async function report(env, deps, editionId, c) {
-  const line = `digest ${editionId}: sent ${c.sent || 0}, failed ${c.failed || 0}`;
+  const line = `digest ${editionId}: sent ${c.sent || 0}, failed ${c.failed || 0}, uncertain ${c.uncertain || 0}`;
   console.log(line);                                              // counts only
   const to = normEmail(env.DIGEST_REPORT_TO || env.DIGEST_REPLY_TO || "");
   if (!to) return;
   try {
     await deliver(env, deps, { from: env.DIGEST_FROM, to: [to], subject: line,
       text: `${line}\n\nFailures are permanent provider errors or ${SEND.maxAttempts} failed attempts. ` +
+        "Uncertain deliveries may or may not have arrived: their last attempt crashed or got no clear answer, " +
+        "and retrying after Resend's 24-hour idempotency window could send a second copy, so they were not retried. " +
         "Details: npx wrangler d1 execute DB --remote --env production --command " +
         `"SELECT status, error, COUNT(*) FROM sends WHERE edition_id = '${editionId}' GROUP BY status, error"\n` }, null);
   } catch (e) {
@@ -173,7 +178,7 @@ async function report(env, deps, editionId, c) {
 // Sends the next batch of every queued edition. Returns counts for this run only.
 export async function sendPending(env, deps, now, opts = {}) {
   deps = { fetch: (...a) => fetch(...a), ...deps };
-  const stats = { sent: 0, retry: 0, failed: 0, cancelled: [], done: [] };
+  const stats = { sent: 0, retry: 0, failed: 0, uncertain: 0, cancelled: [], done: [] };
   if (!env.DB) return stats;
   let budget = opts.batch ?? (Number(env.DIGEST_BATCH) || SEND.batch);
   const { results: editions } = await env.DB.prepare(
@@ -191,26 +196,44 @@ export async function sendPending(env, deps, now, opts = {}) {
     await env.DB.prepare("UPDATE editions SET status = 'sending' WHERE edition_id = ?1 AND status = 'queued'").bind(ed.edition_id).run();
     const content = JSON.parse(ed.content);
     const stale = iso(new Date(now.getTime() - SEND.staleClaimMs));
+    const window = iso(new Date(now.getTime() - SEND.retryWindowMs));   // first attempts before this: no retry
+    // Past the retry window: a stale claim or a retry after an unclear answer may have been delivered
+    // (uncertain); one only rate-limited (429) was refused outright (failed). Never retried again.
+    const closed = await env.DB.prepare(
+      `UPDATE sends SET status = CASE WHEN status = 'retry' AND error = '429' THEN 'failed' ELSE 'uncertain' END,
+         error = COALESCE(error, 'crashed'), next_attempt_at = NULL
+       WHERE edition_id = ?1 AND first_attempt_at <= ?2
+         AND (status = 'retry' OR (status = 'sending' AND claimed_at <= ?3))
+       RETURNING status`,
+    ).bind(ed.edition_id, window, stale).all();
+    for (const r of closed.results || []) stats[r.status]++;
     while (budget > 0) {
       const { results: due } = await env.DB.prepare(
         `SELECT s.id, s.email, s.lang, s.created_at FROM subscribers s
          LEFT JOIN sends x ON x.edition_id = ?1 AND x.subscriber_id = s.id
          WHERE s.status = 'confirmed' AND s.confirmed_at <= ?2
-           AND (x.subscriber_id IS NULL OR (x.status = 'retry' AND x.next_attempt_at <= ?3)
-                OR (x.status = 'sending' AND x.claimed_at <= ?4))
+           AND (x.subscriber_id IS NULL OR (x.first_attempt_at > ?6 AND
+                ((x.status = 'retry' AND x.next_attempt_at <= ?3) OR (x.status = 'sending' AND x.claimed_at <= ?4))))
          ORDER BY s.id LIMIT ?5`,
-      ).bind(ed.edition_id, ed.created_at, iso(now), stale, budget).all();
+      ).bind(ed.edition_id, ed.created_at, iso(now), stale, budget, window).all();
       if (!due.length) break;
       let claimed = 0;
       for (const sub of due) {
         if (budget <= 0) break;
+        // One atomic claim. It re-checks, at claim time, that the same subscription (id and created_at)
+        // is still confirmed and was confirmed before the upload, so someone who unsubscribed (or
+        // unsubscribed and signed up again) after the batch was selected is never mailed. A retry is
+        // only claimed within the retry window of the key's first use.
         const claim = await env.DB.prepare(
-          `INSERT INTO sends (edition_id, subscriber_id, status, attempts, claimed_at) VALUES (?1, ?2, 'sending', 1, ?3)
+          `INSERT INTO sends (edition_id, subscriber_id, status, attempts, first_attempt_at, claimed_at)
+           SELECT ?1, s.id, 'sending', 1, ?3, ?3 FROM subscribers s
+           WHERE s.id = ?2 AND s.created_at = ?5 AND s.status = 'confirmed' AND s.confirmed_at <= ?6
            ON CONFLICT(edition_id, subscriber_id) DO UPDATE SET status = 'sending', attempts = sends.attempts + 1,
              claimed_at = excluded.claimed_at
-           WHERE (sends.status = 'retry' AND sends.next_attempt_at <= ?3) OR (sends.status = 'sending' AND sends.claimed_at <= ?4)
+           WHERE sends.first_attempt_at > ?7 AND
+             ((sends.status = 'retry' AND sends.next_attempt_at <= ?3) OR (sends.status = 'sending' AND sends.claimed_at <= ?4))
            RETURNING attempts`,
-        ).bind(ed.edition_id, sub.id, iso(now), stale).first();
+        ).bind(ed.edition_id, sub.id, iso(now), stale, sub.created_at, ed.created_at, window).first();
         if (!claim) continue;                                     // another run has it, or it's done
         claimed++;
         budget--;
