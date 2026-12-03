@@ -28,7 +28,7 @@ from polls known by DATE only; `--before` keeps the older rule (fieldwork ended 
 right for the final pre-silence reference, when every poll fielded by Friday is out by Friday night.
 
 Usage
-    python polls.py --nsppolls --round 1 --before 2022-04-09 --out polls_2022.json
+    python polls.py --nsppolls --round 1 --as-of 2022-04-07 --window 7 --out polls_2022.json   # backtest: public before the cutoff
     python polls.py --csv polls_2027.csv --round 1 --before 2026-11-30 --out polls.json
     python polls.py --nsppolls --round 1 --as-of 2022-03-10 --publication-lag 1 --out snapshot.json
 

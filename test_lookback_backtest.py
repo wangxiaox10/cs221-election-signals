@@ -107,7 +107,7 @@ def test_report_missing_inputs_keep_official_and_uniform():
     for r in missing["windows"].values():
         assert set(r["methods"]) == {"uniform", "polls"} and r["methods"]["polls"]["mae"] > 0
         assert {"combined", "combined_attention", "attention", "attention_stance"} <= set(r["unavailable"])
-    assert missing["inputs"]["polls"]["as_of"] == "2022-04-08"
+    assert missing["inputs"]["polls"]["as_of"] == "2022-04-07"
     no_polls = br.empty_report(polls_path=None)
     assert set(no_polls["windows"]["30"]["methods"]) == {"uniform"}
     assert br.load_report(None)["status"] == "missing"
@@ -131,32 +131,68 @@ def test_report_cli_scores_polls_and_refuses_late_polls():
     json.dump({"before": _iso(bt.CUTOFF), "comments": _comments(videos, bt.CUTOFF)}, open(paths["c"], "w", encoding="utf-8"))
     # the poll file spells "Eric Zemmour" without the accent, as NSPPolls does: it must still match
     polls = {("Eric Zemmour" if n == "Éric Zemmour" else n): v for n, v in bt.OFFICIAL_2022.items()}
-    json.dump({"_source": "t", "_as_of": "2022-04-08", **polls}, open(paths["p"], "w", encoding="utf-8"))
+    ok_poll = {"institute": "Ifop", "end": "2022-04-06", "published": "2022-04-07"}
+    json.dump({"_source": "t", "_as_of": "2022-04-07", "_polls": [ok_poll], **polls}, open(paths["p"], "w", encoding="utf-8"))
     out = os.path.join(d, "backtests", "pres2022.json")
     assert _quiet(br.main, ["--videos", paths["v"], "--comments", paths["c"], "--polls", paths["p"], "--out", out]) == 0
     rep = json.load(open(out, encoding="utf-8"))
     w = rep["windows"]["30"]
     assert w["methods"]["polls"]["mae"] < 0.01 and w["methods"]["polls"]["shares"]["Éric Zemmour"] > 7
     assert rep["inputs"]["polls"]["file"] == "p.json" and "poll_reference" not in w
-    # a poll file dated after the cutoff would leak post-cutoff information: refused
-    json.dump({"_as_of": "2022-04-11", **polls}, open(paths["late"], "w", encoding="utf-8"))
-    assert _quiet(br.main, ["--videos", paths["v"], "--polls", paths["late"], "--out", out]) == 2
     assert _quiet(br.main, ["--videos", paths["v"], "--polls", os.path.join(d, "nope.json"), "--out", out]) == 2
-    # no date, or one listed poll after the cutoff even though the file claims an earlier date: refused
-    json.dump(polls, open(paths["late"], "w", encoding="utf-8"))
-    assert _quiet(br.main, ["--videos", paths["v"], "--polls", paths["late"], "--out", out]) == 2
-    json.dump({"_as_of": "2022-04-08", "_polls": [{"institute": "Ifop", "end": "2022-04-08"},
-                                                   {"institute": "Late", "end": "2022-04-07", "published": "2022-04-11"}],
+
+    def refused(doc):
+        json.dump(doc, open(paths["late"], "w", encoding="utf-8"))
+        return _quiet(br.main, ["--videos", paths["v"], "--polls", paths["late"], "--out", out]) == 2
+    # dated after the cutoff, undated, or not listing the polls behind the average: refused
+    assert refused({"_as_of": "2022-04-11", "_polls": [ok_poll], **polls})
+    assert refused({"_polls": [ok_poll], **polls})
+    assert refused({"_as_of": "2022-04-07", **polls})
+    # one listed poll not verifiably public before the cutoff refuses the whole file, which names it
+    json.dump({"_as_of": "2022-04-07", "_polls": [ok_poll, {"institute": "Late", "end": "2022-04-07", "published": "2022-04-11"}],
                **polls}, open(paths["late"], "w", encoding="utf-8"))
     try:
         br.load_polls(paths["late"])
         raise AssertionError("a poll published after the cutoff was accepted")
     except ValueError as e:
-        assert "Late (2022-04-11)" in str(e)
+        assert "Late (fieldwork end 2022-04-07, public on 2022-04-11)" in str(e) and "--as-of 2022-04-07" in str(e)
     # --no-polls: the YouTube-only methods, poll methods marked unavailable
     assert _quiet(br.main, ["--videos", paths["v"], "--comments", paths["c"], "--no-polls", "--out", out]) == 0
     w = json.load(open(out, encoding="utf-8"))["windows"]["30"]
     assert set(w["methods"]) == {"uniform", "attention", "attention_stance"} and set(br.POLL_METHODS) <= set(w["unavailable"])
+
+
+def test_poll_publication_is_checked_against_the_cutoff_instant():
+    """PR #54 review: the cutoff is 22:00 UTC on 8 April 2022, not the calendar day."""
+    ok = br.published_before_cutoff
+    cut = {"institute": "X", "end": "2022-04-08"}
+    assert ok({**cut, "published": "2022-04-08T21:59:00Z"})                  # a minute before: accepted
+    assert not ok({**cut, "published": "2022-04-08T22:01:00Z"})              # a minute after: refused
+    assert not ok({**cut, "published": "2022-04-08T22:00:00Z"})              # at the cutoff: refused
+    assert ok({**cut, "published": "2022-04-08T23:30:00+02:00"})             # 21:30 UTC, Paris time: accepted
+    assert not ok({**cut, "published": "2022-04-09T00:01:00+02:00"})         # 22:01 UTC: refused
+    assert not ok({**cut, "published": "2022-04-08T20:00:00"})               # a time without a zone: ambiguous
+    # a cutoff-day poll without a verified publication time can't be placed before 22:00
+    assert not ok({**cut, "published": "2022-04-08"})
+    assert not ok(cut)                                                       # no date: fieldwork end + 1 day
+    assert not ok({"institute": "X", "end": "2022-04-07"})                   # → 8 April, the cutoff day
+    assert ok({"institute": "X", "end": "2022-04-06"})                       # → 7 April: a whole day before
+    assert ok({"institute": "X", "end": "2022-04-07", "published": "2022-04-07"})
+    # a publication before fieldwork end can't be right: treated as missing, so the lag applies
+    assert not ok({"institute": "X", "end": "2022-04-08", "published": "2022-04-01"})
+    # the bundled average is rebuilt from polls known by 7 April; the earlier one with 8 April polls is refused
+    polls, meta = br.load_polls()
+    assert meta["as_of"] == "2022-04-07" and meta["n_polls"] > 0
+    raw = json.load(open(br.DEFAULT_POLLS, encoding="utf-8"))
+    assert all(ok(q) for q in raw["_polls"]) and max(q["end"] for q in raw["_polls"]) < "2022-04-08"
+    old = dict(raw, _as_of="2022-04-08", _polls=raw["_polls"] + [{"institute": "Ifop", "end": "2022-04-08", "published": None}])
+    path = os.path.join(tempfile.mkdtemp(), "old.json")
+    json.dump(old, open(path, "w", encoding="utf-8"))
+    try:
+        br.load_polls(path)
+        raise AssertionError("a cutoff-day poll without a publication time was accepted")
+    except ValueError as e:
+        assert "Ifop (fieldwork end 2022-04-08, public on 2022-04-09)" in str(e)
 
 
 def test_replay_uses_the_live_model_fitted_on_pre_cutoff_polls():
@@ -214,7 +250,7 @@ def test_report_saved_before_the_replay_gets_the_polls_baseline():
         assert "polls" in w["methods"] and "poll_reference" not in w
         assert w["unavailable"]["combined"] == "rapport enregistré avant l'estimation du direct (relancer backtest_report.py)"
         assert "attention_stance" in w["methods"]          # the saved methods are kept as they were
-    assert rep["inputs"]["polls"]["as_of"] == "2022-04-08"
+    assert rep["inputs"]["polls"]["as_of"] == "2022-04-07"
     # a current report is left alone
     cur = br.build_report({"videos": videos, "start": _iso(bt.START)}, _comments(videos, bt.CUTOFF), polls=br.load_polls()[0])
     json.dump(cur, open(path, "w", encoding="utf-8"))
@@ -439,6 +475,7 @@ if __name__ == "__main__":
     test_report_window_boundaries_and_partial_coverage()
     test_report_missing_inputs_keep_official_and_uniform()
     test_report_cli_scores_polls_and_refuses_late_polls()
+    test_poll_publication_is_checked_against_the_cutoff_instant()
     test_replay_uses_the_live_model_fitted_on_pre_cutoff_polls()
     test_replay_reports_why_poll_methods_are_unavailable()
     test_report_saved_before_the_replay_gets_the_polls_baseline()

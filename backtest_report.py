@@ -19,7 +19,8 @@ and three prespecified YouTube-only methods, which use no poll at all:
 
 Holdout: the official result is used only to score. Nothing is tuned on it: the YouTube-only methods
 use the live defaults, and α, β of the combined methods come from polls published before the cutoff
-(a polls file without a date, dated after the cutoff, or listing a poll that ended or was published after it is refused). Every method is scored on the same field, the 12
+(every poll behind the average must be verifiably public before 22:00 UTC on 8 April; a file listing
+one that isn't is refused). Every method is scored on the same field, the 12
 official candidates, renormalised to 100 %.
 
 Inputs only exist before the cutoff:
@@ -27,7 +28,8 @@ Inputs only exist before the cutoff:
                preCutoffComments; today's views and likes are never used)
     comments   stance.py fetch --candidates 2022 --before 2022-04-08T22:00:00Z (pre-cutoff text,
                comments edited after the cutoff dropped)
-    polls      polls_2022.json (by default): fieldwork in the final week before the cutoff
+    polls      polls_2022.json (by default): polls known by 7 April 2022, the day before the cutoff, with
+               fieldwork in the week before (polls.py --as-of 2022-04-07 --window 7)
 
 The report enforces the cutoff itself rather than trusting its input: comments published or last
 edited at or after the cutoff, or without a usable timestamp, are dropped and counted
@@ -46,7 +48,7 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 
@@ -63,30 +65,82 @@ ELECTION = {"key": "pres2022", "label": "Présidentielle 2022 — premier tour",
 METHODS = ("polls", "combined", "combined_attention", "uniform", "attention", "attention_stance")
 POLL_METHODS = ("polls", "combined", "combined_attention")
 DEFAULT_POLLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "polls_2022.json")
+PUBLICATION_LAG_DAYS = 1   # no publication date: fieldwork end + 1 day, polls.known_on's default
 MIN_FIT = 4          # estimate.combine fits α, β only with at least this many polled candidates on YouTube
+
+
+def poll_known_at(q: dict, lag_days: int = PUBLICATION_LAG_DAYS) -> tuple[str, object]:
+    """When a listed poll became public, as precisely as its record shows:
+    ("instant", aware UTC datetime) for a publication timestamp with a time zone,
+    ("day", date) for a publication date only, or fieldwork end + `lag_days` when there's no usable date
+    (polls.known_on's rule), and ("ambiguous", text) for a time without a time zone. A publication
+    before fieldwork end can't be right and counts as missing (polls.consistent_publication)."""
+    end = date.fromisoformat(str(q["end"])[:10])
+    pub = q.get("published")
+    if pub:
+        text = str(pub).strip()
+        if len(text) > 10:                                      # a time is given
+            try:
+                t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            except ValueError:
+                return "ambiguous", text
+            if t.tzinfo is None:
+                return "ambiguous", text
+            t = t.astimezone(timezone.utc)
+            if t.date() >= end:
+                return "instant", t
+        else:
+            d = date.fromisoformat(text)
+            if d >= end:
+                return "day", d
+    return "day", end + timedelta(days=lag_days)
+
+
+def published_before_cutoff(q: dict, cutoff: datetime = bt.CUTOFF) -> bool:
+    """Whether a listed poll was verifiably public before the cutoff instant (22:00 UTC on 8 April 2022).
+    A timestamp is compared with the cutoff itself. A date alone is safe only when the whole day precedes
+    the cutoff's UTC date: the cutoff day itself can't be placed before or after 22:00."""
+    kind, when = poll_known_at(q)
+    if kind == "instant":
+        return when < cutoff
+    if kind == "day":
+        return when < cutoff.astimezone(timezone.utc).date()
+    return False
 
 
 def load_polls(path: str | None = DEFAULT_POLLS) -> tuple[dict[str, float] | None, dict | None]:
     """The pre-cutoff poll average and its provenance, or (None, None) if there's no file.
 
-    Raises ValueError for a file that can't be shown to predate the cutoff (no `_as_of`, `_as_of` after
-    it, or a listed poll ending or published after it): fitting on it would leak post-cutoff polls."""
+    The average feeds both the polls-only baseline and the α, β fit, so every poll behind it must be
+    verifiably public before the cutoff instant (published_before_cutoff). Raises ValueError for a file
+    that doesn't list its polls, has no `_as_of`, or lists a poll that can't be placed before the
+    cutoff: rebuild it from polls known by the day before (polls.py --as-of 2022-04-07)."""
     if not path or not os.path.isfile(path):
         return None, None
     raw = json.load(open(path, encoding="utf-8"))
-    cutoff = bt.CUTOFF.date().isoformat()
+    cutoff_day = bt.CUTOFF.date().isoformat()
     as_of = raw.get("_as_of")
     if not as_of:
-        raise ValueError(f"{path} has no _as_of date, so it can't be shown to predate the {cutoff} cutoff")
-    if str(as_of) > cutoff:
-        raise ValueError(f"{path} is dated {as_of}, after the {cutoff} cutoff")
-    late = [f"{q.get('institute', '?')} ({q.get('published') or q.get('end')})" for q in raw.get("_polls") or []
-            if max(str(q.get("end") or ""), str(q.get("published") or "")) > cutoff]
-    if late:
-        raise ValueError(f"{path} lists polls ending or published after the {cutoff} cutoff: {', '.join(late)}")
+        raise ValueError(f"{path} has no _as_of date, so it can't be shown to predate the cutoff")
+    if str(as_of) > cutoff_day:
+        raise ValueError(f"{path} is dated {as_of}, after the {cutoff_day} cutoff")
+    listed = raw.get("_polls")
+    if not listed:
+        raise ValueError(f"{path} doesn't list the polls behind its average (_polls), so their publication "
+                         "can't be checked against the cutoff")
+    bad = []
+    for q in listed:
+        if not published_before_cutoff(q):
+            kind, when = poll_known_at(q)
+            shown = when.isoformat().replace("+00:00", "Z") if kind == "instant" else str(when)
+            bad.append(f"{q.get('institute', '?')} (fieldwork end {q.get('end')}, public {'at' if kind == 'instant' else 'on'} {shown})")
+    if bad:
+        raise ValueError(f"{path} lists polls not verifiably public before {bt.CUTOFF.isoformat().replace('+00:00', 'Z')}: "
+                         f"{'; '.join(bad)}. Rebuild it from polls known by the day before: "
+                         "python polls.py --nsppolls --round 1 --as-of 2022-04-07 --window 7 --out polls_2022.json")
     polls = {k: float(v) for k, v in raw.items() if not k.startswith("_") and v is not None}
     meta = {"file": os.path.basename(path), "as_of": as_of, "source": raw.get("_source"),
-            "method": raw.get("_method"), "n_polls": len(raw.get("_polls") or [])}
+            "method": raw.get("_method"), "n_polls": len(listed)}
     return polls, meta
 
 
