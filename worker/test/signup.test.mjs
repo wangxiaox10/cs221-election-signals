@@ -16,7 +16,8 @@ const SECRETS = { RESEND_API_KEY: "re_test_key", DIGEST_FROM: "Digest <digest" +
 function setup({ enabled = "true", now = new Date("2026-12-10T12:00:00Z"), resendOk = true, extraEnv = {} } = {}) {
   const sent = [], logs = [];
   const clock = { now };
-  const DB = makeD1();
+  const hooks = {};
+  const DB = makeD1(hooks);
   const env = { DB, SIGNUP_ENABLED: enabled, ...SECRETS, ...extraEnv,
     ASSETS: { fetch: async (req) => new Response(`asset ${new URL(req.url).pathname}`) } };
   const deps = {
@@ -44,7 +45,7 @@ function setup({ enabled = "true", now = new Date("2026-12-10T12:00:00Z"), resen
     body: new URLSearchParams({ token, lang }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: ORIGIN } });
   const restore = () => { console.error = origError; };
-  return { env, sent, logs, clock, DB, call, subscribe, row, tokenFrom, confirmPost, restore };
+  return { env, sent, logs, clock, DB, hooks, call, subscribe, row, tokenFrom, confirmPost, restore };
 }
 
 const later = (d, ms) => new Date(d.getTime() + ms);
@@ -172,6 +173,83 @@ test("duplicate signups: one resend per hour for pending, neutral for confirmed"
     // a brand-new address gets the very same answer
     const other = await s.subscribe({ email: "someone.else" + "@" + "example.net" }, { ip: "198.51.100.2" });
     assert.deepEqual(await other.json(), first);
+  } finally { s.restore(); }
+});
+
+test("a confirmation landing during a resend is kept (PR #42 review)", async () => {
+  const s = setup();
+  try {
+    await s.subscribe({ email: ADDR });
+    const token = s.tokenFrom(s.sent[0]);
+    s.clock.now = later(s.clock.now, HOUR + 1000);                   // eligible for a resend
+    let fired = false;
+    s.hooks.before = async (sql) => {
+      // the subscriber confirms just before the resend writes
+      if (!fired && sql.includes("INSERT INTO subscribers")) {
+        fired = true;
+        assert.equal((await s.confirmPost(token)).status, 200);
+      }
+    };
+    const r = await s.subscribe({ email: ADDR, lang: "fr" });
+    assert.ok(fired);
+    assert.equal(r.status, 202);
+    assert.equal((await r.json()).code, "check_inbox");
+    const row = s.row();
+    assert.equal(row.status, "confirmed");
+    assert.equal(row.confirmed_at, s.clock.now.toISOString());
+    assert.equal(row.confirm_token_hash, null);
+    assert.equal(row.lang, "en");
+    assert.equal(s.sent.length, 1);                                  // no e-mail for a confirmed address
+  } finally { s.restore(); }
+});
+
+test("two simultaneous resends send one link, and it works (PR #42 review)", async () => {
+  const s = setup();
+  try {
+    await s.subscribe({ email: ADDR });
+    s.clock.now = later(s.clock.now, HOUR + 1000);
+    // both requests reach their write before either runs it
+    let arrived = 0, release;
+    const gate = new Promise((r) => { release = r; });
+    s.hooks.before = async (sql) => {
+      if (sql.includes("INSERT INTO subscribers")) {
+        if (++arrived === 2) release();
+        await gate;
+      }
+    };
+    const [a, b] = await Promise.all([
+      s.subscribe({ email: ADDR, lang: "en" }, { ip: "198.51.100.1" }),
+      s.subscribe({ email: ADDR, lang: "fr" }, { ip: "198.51.100.2" }),
+    ]);
+    s.hooks.before = null;
+    assert.equal(arrived, 2);
+    assert.deepEqual([a.status, b.status], [202, 202]);
+    assert.deepEqual([(await a.json()).code, (await b.json()).code], ["check_inbox", "check_inbox"]);
+    assert.equal(s.sent.length, 2);                                  // the first link + one resend
+    const row = s.row();
+    assert.equal(row.confirm_token_hash, await sha256(s.tokenFrom(s.sent[1])));
+    assert.equal(row.lang, s.sent[1].body.subject.startsWith("Confirmez") ? "fr" : "en");
+    assert.equal((await s.confirmPost(s.tokenFrom(s.sent[0]))).status, 400);
+    assert.equal((await s.confirmPost(s.tokenFrom(s.sent[1]))).status, 200);
+  } finally { s.restore(); }
+});
+
+test("cleanup after a failed send only touches its own link (PR #42 review)", async () => {
+  const s = setup({ resendOk: false });
+  try {
+    let fired = false;
+    s.hooks.before = async (sql) => {
+      // the e-mail went out after all and gets confirmed before the cleanup runs
+      if (!fired && sql.includes("SET confirm_sent_at = NULL")) {
+        fired = true;
+        assert.equal((await s.confirmPost(s.tokenFrom(s.sent[0]))).status, 200);
+      }
+    };
+    assert.equal((await s.subscribe({ email: ADDR })).status, 502);
+    assert.ok(fired);
+    const row = s.row();
+    assert.equal(row.status, "confirmed");
+    assert.notEqual(row.confirm_sent_at, null);
   } finally { s.restore(); }
 });
 

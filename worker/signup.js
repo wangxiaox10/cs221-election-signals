@@ -194,31 +194,38 @@ async function subscribe(request, env, deps, now) {
     }
   }
 
-  const row = await db.prepare("SELECT id, status, confirm_sent_at FROM subscribers WHERE email_hash = ?1")
-    .bind(emailHash).first();
-  // Same answer whether the address is new, pending or confirmed: nobody can probe the list.
-  if (row && row.status === "confirmed") return reply(202, "check_inbox");
-  if (row && row.status === "pending" && row.confirm_sent_at && Date.parse(row.confirm_sent_at) > now - RESEND_AFTER_MS) {
-    return reply(202, "check_inbox");
-  }
-
+  // One atomic write decides everything (PR #42 review): insert a new address, or rotate the link
+  // of an unsubscribed address or of a pending one whose last link is over an hour old. A
+  // confirmed row, or a pending one with a recent link, is left untouched and RETURNING yields no
+  // row, so nothing is sent. A separate SELECT first would let a confirmation (or a second resend)
+  // land in between and be overwritten.
   const token = newToken();
   const tokenHash = await sha256(token);
-  await db.prepare(
+  const written = await db.prepare(
     `INSERT INTO subscribers (email_hash, email, lang, status, created_at, confirm_token_hash, confirm_expires_at, confirm_sent_at)
      VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?4)
      ON CONFLICT(email_hash) DO UPDATE SET
        email = excluded.email, lang = excluded.lang, status = 'pending', confirmed_at = NULL,
        confirm_token_hash = excluded.confirm_token_hash, confirm_expires_at = excluded.confirm_expires_at,
-       confirm_sent_at = excluded.confirm_sent_at`,
-  ).bind(emailHash, email, lang, iso(now), tokenHash, iso(new Date(now.getTime() + TOKEN_TTL_MS))).run();
+       confirm_sent_at = excluded.confirm_sent_at
+     WHERE subscribers.status = 'unsubscribed'
+        OR (subscribers.status = 'pending'
+            AND (subscribers.confirm_sent_at IS NULL OR subscribers.confirm_sent_at <= ?7))
+     RETURNING id`,
+  ).bind(emailHash, email, lang, iso(now), tokenHash, iso(new Date(now.getTime() + TOKEN_TTL_MS)),
+    iso(new Date(now.getTime() - RESEND_AFTER_MS))).first();
+  // Same answer whether the address is new, pending or confirmed: nobody can probe the list.
+  if (!written) return reply(202, "check_inbox");
 
   const link = `${url.origin}/api/confirm?token=${token}&lang=${encodeURIComponent(lang)}`;
   try {
     await sendConfirmation(env, deps, { to: email, lang, link, site: config.public_url, end: fmtDate(state.end, lang) });
   } catch (e) {
     console.error(`signup: confirmation e-mail failed (${e.message})`);
-    await db.prepare("UPDATE subscribers SET confirm_sent_at = NULL WHERE email_hash = ?1").bind(emailHash).run();
+    // only undo this attempt: if the row moved on (confirmed, or a newer link), leave it alone
+    await db.prepare(
+      "UPDATE subscribers SET confirm_sent_at = NULL WHERE email_hash = ?1 AND confirm_token_hash = ?2 AND status = 'pending'",
+    ).bind(emailHash, tokenHash).run();
     return reply(502, "send_failed");
   }
   return reply(202, "check_inbox");
