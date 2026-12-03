@@ -1,14 +1,16 @@
-# Collect weekly stance totals and commit them to history/stance_weekly.jsonl (#32).
+# Collect weekly stance totals into history/stance_weekly.jsonl (#32).
 #
 # Daily: refreshes the current week (Monday to now, marked partial). On Monday it first collects the
-# week that just ended and freezes it; frozen weeks are never collected again. After missed runs it
-# catches up on up to 4 finished weeks. Run it by hand with "weeks" for the one-time backfill.
+# week that just ended and freezes it; frozen weeks are never collected again while they are kept.
+# After missed runs it catches up on up to 4 finished weeks. Run it by hand with "weeks" for a backfill.
 #
-# Only the aggregated history file is committed: no comments, commenter ids or video data leave the
-# runner (YouTube API terms: collected data is deleted within 30 days; the weekly counts are kept).
+# Retention (README, "Data retention"): the weekly aggregates are treated like other stored YouTube
+# API data, kept at most 30 days (Developer Policies III.E.4). The file is restored from the previous
+# run's artifact, lines whose data was collected 27 days ago or more are dropped, and it is saved
+# again as an artifact that expires after 3 days (trend_history.ARTIFACT_DAYS). Nothing is committed,
+# and no comments, commenter ids or video data leave the runner.
 #
-# Needs YOUTUBE_API_KEY in the "production" environment, and permission for GitHub Actions to push
-# to main (Settings → Actions → General → Workflow permissions, and any branch protection rule).
+# Needs YOUTUBE_API_KEY in the "production" environment.
 name: Stance trends
 
 on:
@@ -17,12 +19,13 @@ on:
   workflow_dispatch:
     inputs:
       weeks:
-        description: "Also collect the last N finished weeks (one-time backfill); empty = default"
+        description: "Also collect the last N finished weeks (backfill); empty = default"
         required: false
         default: ""
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 concurrency:
   group: stance-history
@@ -43,6 +46,24 @@ jobs:
       - name: Install dependencies
         run: python -m pip install numpy
 
+      - name: Restore the history from the last run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        shell: bash
+        run: |
+          run_id=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=stance-history&per_page=100" |
+            jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+                and (.workflow_run.head_repository_id | tostring) == $repo)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name stance-history --dir history
+          else
+            echo "no stance history artifact: starting a new history"
+          fi
+
       - name: Collect this week (and any finished week not yet frozen)
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
@@ -54,19 +75,10 @@ jobs:
             python trend_history.py collect
           fi
 
-      - name: Commit the history
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add history/stance_weekly.jsonl
-          if git diff --cached --quiet; then
-            echo "history unchanged"
-            exit 0
-          fi
-          git commit -m "Stance history: $(date -u +%Y-%m-%d)"
-          for attempt in 1 2 3; do
-            git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
-            sleep $((attempt * 10))
-          done
-          echo "could not push the history after 3 attempts" >&2
-          exit 1
+      - name: Keep the history for the next run
+        uses: actions/upload-artifact@v4
+        with:
+          name: stance-history
+          path: history/stance_weekly.jsonl
+          retention-days: 3
+          if-no-files-found: error
