@@ -245,6 +245,7 @@ def main(argv=None):
         from polls import reference_polls
         raw_polls = json.load(open(args.polls, encoding="utf-8"))
         poll_reference = {"source": raw_polls.get("_source", ""), "as_of": raw_polls.get("_as_of", ""),
+                          "round": raw_polls.get("_round"),
                           "average": polls, "polls": reference_polls(raw_polls, 3)}
 
     views = {w: window_view(videos, w, anchor, args, capped, polls, stance_json, labels) for w in windows}
