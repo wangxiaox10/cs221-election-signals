@@ -116,12 +116,48 @@ test("tampered, foreign, malformed and expired tokens are rejected", async () =>
     const forged = await unsubscribeToken("x".repeat(32), other.row);
     assert.equal((await post(s, forged)).status, 400);
 
-    s.clock.now = purgeDate();                                       // after the purge date: expired
+    // once the purge has run after the purge date, the rows are gone: "already deleted"
+    s.clock.now = purgeDate();
+    await purge(s.env, s.clock.now);
     const r = await post(s, token);
     assert.equal(r.status, 410);
     assert.match(await r.text(), /nothing left to unsubscribe/);
     const oc = await post(s, token, { oneClick: true });
     assert.equal(oc.status, 410);
+    assert.equal((await s.call(`/api/unsubscribe?t=${token}&lang=en`)).status, 410);
+  } finally { s.restore(); }
+});
+
+test("links keep working between the purge date and the first scheduled purge", async () => {
+  const s = setup();
+  try {
+    const a = await confirmed(s);
+    const b = await confirmed(s, "second" + "@" + "example.org", { ip: "198.51.100.3" });
+    // the purge date is 1 June 2027 20:00 Paris; the daily Cron Trigger next fires at 03:23 UTC on 2 June
+    assert.equal(purgeDate().toISOString(), "2027-06-01T18:00:00.000Z");
+    s.clock.now = purgeDate();
+    // the GET page still offers the button, and the button and one-click both work
+    const g = await s.call(`/api/unsubscribe?t=${a.token}&lang=en`);
+    assert.equal(g.status, 200);
+    assert.match(await g.text(), /<form method="post" action="\/api\/unsubscribe">/);
+    assert.equal((await post(s, a.token)).status, 200);
+    let row = s.DB.raw.prepare("SELECT status, email FROM subscribers WHERE id = ?").get(a.row.id);
+    assert.deepEqual({ ...row }, { status: "unsubscribed", email: "" });       // the address is gone at once
+    s.clock.now = new Date(Date.UTC(2027, 5, 2, 3, 22, 59));                   // a minute before the purge
+    const oc = await post(s, b.token, { oneClick: true });
+    assert.equal(oc.status, 200);
+    assert.equal(await oc.text(), "unsubscribed\n");
+    // an already-unsubscribed link says so, not "deleted", while its row exists
+    assert.equal((await post(s, a.token)).status, 200);
+    // a bad token in the gap is still just invalid
+    assert.equal((await post(s, "999." + "0".repeat(64))).status, 400);
+    // the scheduled purge deletes everything; from then on the links say the data is gone
+    const log = console.log;
+    console.log = () => {};
+    try { await worker.scheduled({ scheduledTime: Date.UTC(2027, 5, 2, 3, 23) }, s.env); } finally { console.log = log; }
+    assert.equal(s.DB.raw.prepare("SELECT COUNT(*) n FROM subscribers").get().n, 0);
+    s.clock.now = new Date(Date.UTC(2027, 5, 2, 3, 24));
+    for (const tk of [a.token, b.token]) assert.equal((await post(s, tk)).status, 410);
   } finally { s.restore(); }
 });
 

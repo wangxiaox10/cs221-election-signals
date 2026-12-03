@@ -168,7 +168,9 @@ Visitors can sign up for a weekly e-mail digest from the card at the bottom of t
 
 **Deletion schedule** (the `digest` section of `site/config.json`). A daily Cron Trigger (`worker/index.js` → `purge()`) deletes:
 - unconfirmed addresses 7 days after their confirmation link expired;
-- every subscriber row, and the rate-limit counters, once `project_end` plus `purge_days_after_end` days has passed. With the current config that's 30 days, so 1 June 2027.
+- every subscriber row, and the rate-limit counters, once `project_end` plus `purge_days_after_end` days has passed. With the current config that's 30 days, so 1 June 2027 at 20:00 Paris time. The first daily run after that is at 03:23 UTC on 2 June.
+
+Valid unsubscribe links keep working for as long as their row exists, including the hours between the purge date and that first run. A link only says the data has been deleted once the purge has actually removed the rows.
 
 The privacy note (`/privacy`, linked from the signup form and every digest) states these dates from the config.
 
