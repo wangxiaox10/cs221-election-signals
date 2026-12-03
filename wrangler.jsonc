@@ -1,23 +1,44 @@
-// Cloudflare Worker serving the election dashboard as static assets only (#13). No Worker code
-// runs: every request is answered from ./site/public, which publish.py fills with the approved
-// files (dashboard, 404 page, release.json, _headers) after validating a pipeline run.
+// Cloudflare Worker for the election dashboard (#13).
 //
+// Static files in ./site/public (written by publish.py after validating a pipeline run) are served
+// by the assets layer. worker/index.js runs first only for /api/* (#27: weekly digest signup with
+// double opt-in, stored in the private D1 database below) and hands everything else to ASSETS.
+//
+//   npx wrangler d1 migrations apply DB --remote --env production
 //   npx wrangler deploy --env production   # https://election.xiaowang.dev
+//
+// Secrets (npx wrangler secret put NAME --env production): RESEND_API_KEY, DIGEST_FROM,
+// SUBSCRIBER_HASH_KEY, and optionally DIGEST_REPLY_TO and SIGNUP_TEST_ADDRESSES. See README.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "election-dashboard",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./site/public",
+    "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "html_handling": "auto-trailing-slash"
+    "html_handling": "auto-trailing-slash",
+    "run_worker_first": ["/api/*"]
   },
   "workers_dev": false,
   "env": {
     "production": {
       "name": "election-dashboard",
       "workers_dev": false,
-      "routes": [{ "pattern": "election.xiaowang.dev", "custom_domain": true }]
+      "routes": [{ "pattern": "election.xiaowang.dev", "custom_domain": true }],
+      // Public signup switch, independent of the weekly send (#30). Keep "false" until signup,
+      // confirmation, test delivery and unsubscribe are verified with SIGNUP_TEST_ADDRESSES.
+      "vars": { "SIGNUP_ENABLED": "false" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "election-digest",
+          // from `npx wrangler d1 create election-digest` (README); not a secret
+          "database_id": "c9fd4e4d-9e6a-4736-a3f8-d10089f78660",
+          "migrations_dir": "migrations"
+        }
+      ]
     }
   }
 }
