@@ -103,7 +103,7 @@ def test_cli_and_dashboard():
     assert "Soutien ou critique" in html and '"support_share"' in html
     # the bar labels are shares of all commenters, like the bars; the old note described another metric
     assert "Le pourcentage à droite est la part de soutien" not in html
-    assert "neutres compris" in html and "% pour · ${fmt(po,0)} % contre" in html
+    assert "neutrals included" in html and "t('stance.label', {s: pct(ps,0), o: pct(po,0)})" in html
 
 
 def _http_error(reason, code=403):

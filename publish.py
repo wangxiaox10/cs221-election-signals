@@ -16,8 +16,8 @@ Exit codes (and `status` in release.json / the GitHub output):
     1  invalid    the run failed or a check failed: don't deploy, the last good dashboard stays up
 
 Checks before anything is written:
-    - the run finished (summary.json run.status == "ok") and the dashboard has both tabs and its
-      embedded data parses;
+    - the run finished (summary.json run.status == "ok"), the dashboard has both tabs, the lookback
+      selector and the language switch (#38), and its embedded data parses;
     - no secret or personal data in the page: no API key, no environment secret value, no comment
       text or commenter fields, no e-mail address;
     - every file is under Cloudflare's 25 MiB per-asset limit.
@@ -60,10 +60,12 @@ HEADERS = """/*
   Cache-Control: no-cache
 """
 
-NOT_FOUND = """<!doctype html><html lang="fr"><meta charset="utf-8"><title>Page introuvable</title>
+NOT_FOUND = """<!doctype html><html lang="en"><meta charset="utf-8"><title>Page not found</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <body style="font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem">
-<h1>Page introuvable</h1><p><a href="/">Retour au tableau de bord</a></p></body></html>
+<h1>Page not found</h1><p><a href="/?lang=en">Back to the dashboard</a></p>
+<p lang="fr">Page introuvable · <a href="/?lang=fr">Retour au tableau de bord</a></p>
+<p lang="zh-CN">页面未找到 · <a href="/?lang=zh-CN">返回仪表板</a></p></body></html>
 """
 
 
@@ -131,9 +133,10 @@ def validate_run(run: Path) -> tuple[str, dict, dict]:
     if status != "ok":
         raise Invalid(f"pipeline run status is {status!r}")
     html = dash.read_text(encoding="utf-8")
-    for marker in ('id="tab-live"', 'id="tab-hist"', 'id="lookback"'):
+    for marker in ('id="tab-live"', 'id="tab-hist"', 'id="lookback"', 'id="lang-switch"'):
         if marker not in html:
-            raise Invalid(f"dashboard is missing {marker} (both tabs and the lookback selector are required)")
+            raise Invalid(f"dashboard is missing {marker} (both tabs, the lookback selector and the language "
+                          "switch are required)")
     payload = _payload(html)
     if not payload.get("windows"):
         raise Invalid("dashboard has no lookback windows")
