@@ -246,6 +246,62 @@ python test_stance.py
 
 Commenters aren't a representative sample of voters. Brigading, bots and sarcasm are common, and channels moderate differently. Use stance as one more input next to attention and polls, not as a vote estimate.
 
+## Weekly stance history (#32)
+
+The trend charts and weekly direction calls (#33, #34) need per-candidate support week after week. The project keeps only **weekly aggregates** in `history/stance_weekly.jsonl`: counts of commenters per candidate and stance, with no comment text, commenter or comment IDs, or anything else that identifies a person. The file is never committed. The **Stance trends** workflow restores it from its previous run's artifact, updates it and saves it again (see "Data retention" below).
+
+**Each week is collected once, then frozen.**
+- **Finished weeks:** a week runs Monday 00:00 to Sunday 24:00, Paris time. After it ends, it's collected once and frozen. While it's kept, no run recounts it, so a direction call made from it can't change.
+- **The current week** is collected on every daily run, from Monday 00:00 to now. It's marked *partial* and replaced by each later run, until it's frozen on the Monday after.
+- **Catching up:** by default a run collects only the current week, plus any finished week collected since the last run: last week on Monday, or up to 4 weeks after missed runs.
+- **Repairing gaps:** a week collected with gaps (`incomplete`, below) isn't recounted daily. Run a backfill (`--weeks N`) to revisit it: a gap-free recount replaces it.
+
+```powershell
+python trend_history.py collect --weeks 4    # backfill: the last 4 finished weeks and this week
+python trend_history.py collect              # daily: freeze last week if needed, refresh this week
+```
+
+The workflow (`.github/workflows/trends.yml`) runs `collect` daily at 04:47 UTC. For a backfill, run it by hand from the Actions tab with **weeks** = 4. It needs `YOUTUBE_API_KEY` in the `production` environment. It only reads the repository and never pushes.
+
+**Coverage.** Each line's `coverage` says how far its counts can be trusted:
+
+| `coverage` | Meaning | Frozen? |
+|---|---|---|
+| `partial` | The week was still running at collection time, or the collection began after the week's 7-day video lookback. | No, replaced by every later count |
+| `complete` | The week had ended, and the collection is verified to have no gaps. Every channel resolved, no channel hit the video cap, and every comment walk serving the week reached its Monday. A complete line with 0 commenters is a **verified zero**. | Yes |
+| `incomplete` | The week had ended, but the collection had gaps. `gaps` lists them: `channels_missing`, `channels_capped`, `videos_truncated`. Treat these weeks as unavailable, not as low counts. | No. Daily runs don't recount it. A manual backfill (`--weeks N`) does, even when a newer week is complete, and a gap-free recount replaces it. A recount with gaps doesn't. |
+| `dates_only` | The week had ended, but the counts came from saved files (`update`) without a collection report, so gaps are unknown. | No |
+
+Every week a run collects gets one line per roster candidate, zeros included. A week missing from the file was never collected, or has expired. A truncated comment walk counts as a gap only for the weeks it didn't reach back to, so a busy video can make an older week incomplete without affecting the current one.
+
+**What a week counts:**
+- **Comments** posted in the week, on videos published that week or in the 7 days before. Every week is then counted from the same kind of video set. Only videos about a candidate have their comments fetched, newest first, stopping at the earliest week needed.
+- **Commenters:** one stance per commenter, candidate and week (the majority of their comments that week; ties → neutral). Over several weeks these add up to commenter-weeks: weekly totals can't tell whether two weeks' commenters are the same person, by design.
+- **Shrunk support share:** (supportive + 20 × 0.5) / (supportive + critical + 20), with its 90 % interval. The pull is towards a fixed 50 %, so a small candidate's trend is never driven by the other candidates. Raw counts are stored too, so any other rule can be recomputed.
+
+**Each line** (one per week, candidate, roster and classifier) also records the collection window and time, the videos serving the week and how many were cut by the comment page cap (`--max-pages`, 20 pages of 100 by default), missing and capped channels, and the git commit.
+
+**Quota:** a daily run reads two weeks of uploads per channel and the comments posted since Monday on videos about a candidate, typically a few hundred units. A backfill reads five weeks of uploads and pages back through newer comments to reach older weeks, so it costs more.
+
+`trend_history.py update` adds weeks from saved `stance_labels.json` and `videos.json` files without calling the API. Its lines are `dates_only` unless you pass a collection report with `--collection` (`{"channels_missing": [], "channels_capped": [], "truncated": {}}`).
+
+### Data retention
+
+**Decision: each week's aggregates are saved in `history/stance_weekly.jsonl` and removed 4 weeks (28 days) after they were collected. Every stored copy stays within the 30-day limit on stored YouTube API data.**
+
+The YouTube API Services [Developer Policies](https://developers.google.com/youtube/terms/developer-policies) don't grant indefinite storage of aggregates, so the project doesn't assume it:
+- **III.E.4** limits stored Non-Authorized Data, which includes public comments and statistics retrieved without user credentials, to 30 calendar days. After that it must be deleted or refreshed.
+- **III.E.2** restricts aggregating API Data, and **III.E.4.h** restricts creating new or derived metrics from it. Where such metrics are shown, it requires a clear disclosure that they are not from YouTube. Section L's extra storage and metrics allowances apply only to audited developers with explicit permission, which this project doesn't have.
+
+**How it's enforced:**
+- Each line records when its source data was collected (`collection.as_of`).
+- Every write removes lines collected 4 weeks (28 days) or more before the current collection (`trend_history.KEEP_DAYS`).
+- The workflow artifact holding the file expires after 2 days (`ARTIFACT_DAYS`, `retention-days: 2`), so no stored copy is older than 30 days.
+- `history/` is git-ignored, and the workflow can't push, so no copy survives in git history.
+- If the daily run stops for more than 2 days, the history expires and the next run starts a new one. Collecting a week again then counts as the refresh the terms allow.
+
+**What this means for trends:** a trend spans about the last four finished weeks plus the current one, not the whole campaign. #33 and #34 should plan their charts and direction calls around that window. Any page that shows these numbers needs the "not from YouTube" disclosure (III.E.4.h). Revisit this decision only after a policy review or explicit permission from YouTube.
+
 ## Exploratory YouTube score (attention × support)
 
 With `--stance`, the dashboard adds an exploratory **attention × support** score. With `--polls`, it also adds a table of reference polls. `pipeline.py --stance` does both.
