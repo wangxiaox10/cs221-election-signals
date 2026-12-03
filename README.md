@@ -263,6 +263,29 @@ The **Stance trends** GitHub workflow (`.github/workflows/trends.yml`) runs `col
 
 `trend_history.py update` adds weeks from saved `stance_labels.json` and `videos.json` files without calling the API (used by the tests).
 
+## Stance trends and direction calls on the dashboard (#34)
+
+The published dashboard is built **only from data stored in the repository**, so a deploy never calls the YouTube API:
+
+```powershell
+python pipeline.py --from-history          # what the Dashboard workflow publishes
+python trends.py show                       # this week's calls and the track record, in the terminal
+```
+
+**What the "Perspectives 2027" tab shows in this mode:**
+- **Commenters per candidate:** the ranking by unique commenters over the last 1, 2 or 4 complete weeks (the *Période* selector). A commenter counts once per candidate and week.
+- **Qui monte, qui baisse:** each candidate's change in shrunk support share between the last two complete weeks. It's up or down beyond ±3 points; with fewer than 20 commenters taking a side in either week, the data counts as insufficient. Next to it, small weekly charts per candidate, with the current week shown as provisional.
+- **Nos appels vs le dernier sondage:** each Monday, when a week is frozen, `trends.py predict` appends that week's up/down/stable calls to `history/predictions.jsonl`, an append-only file committed by the Stance trends workflow. Each set of calls is then checked against the first poll whose fieldwork **starts after** the call. It's compared with the same polling firm's previous poll with the same candidates, and a move counts beyond ±1 point. Two baselines are scored on the same calls:
+  - **stable:** nothing moves;
+  - **momentum:** the poll keeps moving the way it last moved.
+- **Retrospective check:** the same rule applied to earlier weeks. It's labelled as computed after the fact and kept apart from the live record, because those calls weren't published in advance.
+
+**The rule is fixed in [TREND_RULE.md](TREND_RULE.md):** thresholds, poll matching and baselines. Changing it means a new rule version, and logged calls keep the version they were made with.
+
+**Order of operations:** collect the history first (`trend_history.py collect --weeks 4`, then the daily workflow). The first calls appear on the Monday a second complete week is frozen. Until then the page says so, rather than showing anything else.
+
+The views-based page (attention from video views, calibration, vote estimate) is still built by `python pipeline.py` with a fresh collection, for local analysis.
+
 ## Exploratory YouTube score (attention × support)
 
 With `--stance`, the dashboard adds an exploratory **attention × support** score. With `--polls`, it also adds a table of reference polls. `pipeline.py --stance` does both.

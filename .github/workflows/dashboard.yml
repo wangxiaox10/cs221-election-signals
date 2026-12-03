@@ -1,19 +1,24 @@
 # Build the election dashboard and publish it on Cloudflare (#13).
 #
-# Weekly on Monday morning and on demand. A run that fails,
-# falls in an election blackout window or comes after the project end deploys nothing, so the last
-# good dashboard stays online. GitHub e-mails the maintainer when a scheduled run fails.
+# The page is built only from the data stored in the repository (#34): the weekly stance totals and
+# the logged direction calls in history/, committed by the "Stance trends" workflow, and the polls in
+# polls_2027.csv. It makes no YouTube API calls. It runs after each "Stance trends" run, daily as a
+# fallback, and on demand. A run that fails, falls in an election blackout window or comes after the
+# project end deploys nothing, so the last good dashboard stays online. GitHub e-mails the
+# maintainer when a scheduled run fails.
 #
 # Secrets live in the "production" GitHub environment (Settings → Environments):
-#   YOUTUBE_API_KEY        YouTube Data API key (collection only)
 #   CLOUDFLARE_API_TOKEN   least-privilege token: Account › Workers Scripts › Edit, plus
 #                          Zone › Workers Routes › Edit on xiaowang.dev
 #   CLOUDFLARE_ACCOUNT_ID  the account that owns the Worker
 name: Dashboard
 
 on:
+  workflow_run:
+    workflows: ["Stance trends"]  # right after each daily collection has committed history/
+    types: [completed]
   schedule:
-    - cron: "23 5 * * 1"          # Mondays 05:23 UTC (06:23 / 07:23 Paris)
+    - cron: "23 6 * * *"          # daily 06:23 UTC, a fallback if the collection didn't run
   workflow_dispatch:
 
 permissions:
@@ -32,6 +37,8 @@ jobs:
       url: https://election.xiaowang.dev
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}   # include the history commit just pushed
 
       - uses: actions/setup-python@v5
         with:
@@ -40,11 +47,9 @@ jobs:
       - name: Install dependencies
         run: python -m pip install numpy
 
-      - name: Run the pipeline (collect, polls, stance, rank, dashboard)
-        env:
-          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-        # run.log and the collected data stay on the runner: nothing from runs/ is uploaded
-        run: python pipeline.py --stance --runs-dir runs --keep-days 0
+      - name: Build the dashboard from the stored weekly totals (no API calls)
+        # run.log stays on the runner: nothing from runs/ is uploaded
+        run: python pipeline.py --from-history --runs-dir runs --keep-days 0
 
       - name: Validate and assemble the public site
         id: publish

@@ -1,4 +1,5 @@
-# Collect weekly stance totals and commit them to history/stance_weekly.jsonl (#32).
+# Collect weekly stance totals and commit them to history/stance_weekly.jsonl (#32), and log the
+# direction calls of each newly frozen week to history/predictions.jsonl (#34, append-only).
 #
 # Daily: refreshes the current week (Monday to now, marked partial). On Monday it first collects the
 # week that just ended and freezes it; frozen weeks are never collected again. After missed runs it
@@ -54,11 +55,15 @@ jobs:
             python trend_history.py collect
           fi
 
+      - name: Log the calls of a newly frozen week (append-only)
+        run: python trends.py predict
+
       - name: Commit the history
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add history/stance_weekly.jsonl
+          if [ -f history/predictions.jsonl ]; then git add history/predictions.jsonl; fi
           if git diff --cached --quiet; then
             echo "history unchanged"
             exit 0

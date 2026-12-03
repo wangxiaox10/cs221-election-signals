@@ -148,6 +148,169 @@ def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_
             .replace("__DATA__", payload))
 
 
+WINDOW_LABELS = {"7": "Dernière semaine", "14": "2 dernières semaines", "30": "4 dernières semaines"}
+
+
+def build_history_dashboard(trends: dict, backtest=None, generated_at: str | None = None,
+                            default_window: str = "30") -> str:
+    """The published dashboard, built only from stored data (#34): the commenter ranking per number of
+    complete weeks, the stance trends and direction calls (trends.payload), and the Historical tab."""
+    from datetime import date, datetime, time
+    import trend_history as th
+    if backtest is None:
+        from backtest_report import empty_report
+        backtest = empty_report()
+    windows = {}
+    for w, r in trends["rankings"].items():
+        start = end = None
+        if r["weeks"]:
+            first = datetime.combine(date.fromisoformat(r["weeks"][0]), time(0), tzinfo=th.PARIS)
+            last = datetime.combine(date.fromisoformat(r["weeks"][-1]), time(0), tzinfo=th.PARIS)
+            start, end = th._iso(first), th._iso(th.week_end(last))
+        windows[w] = {"kind": "commenters", "days": int(w), "start": start, "end": end, **r}
+    title = "Présidentielle 2027 — signaux YouTube"
+    data = {"title": title, "windows": windows, "default_window": default_window, "backtest": backtest,
+            "trends": trends, "window_labels": WINDOW_LABELS, "meta": {"generated_at": generated_at or ""},
+            "demo": False}
+    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    return (TEMPLATE.replace("__TITLE__", _html.escape(title)).replace("__POLL_REFERENCE__", "")
+            .replace("__DATA__", payload))
+
+
+TRENDS_JS = r'''// ---------------------------------------------------------------- stance trends (stored weekly totals, #34)
+const MONTHS = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+const wk = (iso) => { if (!iso) return '—'; const [y,m,d] = iso.slice(0,10).split('-').map(Number); return `${d} ${MONTHS[m-1]}`; };
+const ARROW = {up:'↑', down:'↓', stable:'→', insufficient:'·'};
+const CALL_LABEL = {up:'en hausse', down:'en baisse', stable:'stable', insufficient:'données insuffisantes'};
+const CALL_COL = {up:'var(--s2)', down:'var(--s7)', stable:'var(--sx)', insufficient:'var(--mid)'};
+const pct = (x, d=0) => x == null ? '—' : fmt(100*x, d) + ' %';
+const sgn = (x, d=1) => x == null ? '—' : (x > 0 ? '+' : '') + fmt(x, d);
+
+function renderCommenters(D){
+  const app = document.getElementById('app');
+  { const keep = document.getElementById('poll-reference'); if (keep) document.getElementById('static-cards').appendChild(keep); }
+  app.innerHTML = '';
+  const T = ALL.trends || {}, R = D.rows || [];
+  app.appendChild($(`<div><p class="sub">Généré le ${esc((ALL.meta||{}).generated_at || '')} · à partir des totaux hebdomadaires enregistrés (aucune collecte à la publication)</p></div>`));
+  app.appendChild($(`<div class="banner">Ce tableau compte les <b>commentateurs YouTube</b> qui parlent de chaque candidat, et la part d'entre eux qui le soutiennent. Ce n'est <b>pas un sondage</b> ni une intention de vote : les commentateurs ne sont pas un échantillon représentatif des électeurs.</div>`));
+  if (D.state === 'empty') app.appendChild($(`<div class="banner" id="window-empty"><b>Aucune semaine complète enregistrée pour l'instant.</b> La première semaine sera figée le lundi qui suit sa fin.</div>`));
+  else if (D.state === 'partial') app.appendChild($(`<div class="banner" id="window-partial"><b>Période partiellement couverte</b> : ${esc(D.reason || '')}.</div>`));
+  const cur = T.current_week, curTot = cur ? Object.values(T.series || {}).reduce((s, xs) => s + ((xs.find(p => p.week === cur) || {}).commenters || 0), 0) : 0;
+  const tiles = $(`<div class="tiles"></div>`); app.appendChild(tiles);
+  const add = (k, v, n, id) => tiles.appendChild($(`<div class="tile"${id?` id="${id}"`:''}><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n||''}</div></div>`));
+  if (R[0]) add('Le plus commenté', esc(R[0].candidate), `${fmt(R[0].share)} % des commentateurs`, 'lead');
+  add('Commentateurs (semaines)', fmtN(D.total || 0), `${(D.weeks||[]).length} semaine(s) : ${(D.weeks||[]).map(wk).join(', ') || '—'}`);
+  add('Semaine en cours', cur ? `${fmtN(curTot)}` : '—', cur ? `commentateurs depuis le lundi ${wk(cur)} (provisoire)` : 'pas encore collectée', 'current-week');
+  const card = (id, h, sub, parent=app) => { const c = $(`<div class="card" id="${id}"><h2>${h}</h2><p class="sub">${sub}</p><div class="chart"></div></div>`); parent.appendChild(c); return c.querySelector('.chart'); };
+  const cShare = R.length ? card('cshare', 'Commentateurs uniques par candidat', "Part des commentateurs qui parlent de chaque candidat sur la période (un commentateur compte une fois par semaine et par candidat), intervalle à 90 %.") : null;
+  const draws = renderTrendCards(app, card);
+  function drawCShare(host){
+    host.innerHTML=''; const W = host.clientWidth || 640, rowH = 28, L = Math.min(170, W*0.38), Rm = 56, T0 = 8;
+    const H = T0 + R.length*rowH + 24, svg = el('svg', {width:W, height:H}, host);
+    const sc = niceScale(Math.max(...R.map(r => r.ci90[1]), ...R.map(r=>r.share))), x = v => L + (W-L-Rm) * v / sc.max;
+    for (let i=0;i<=sc.k;i++){ const v = sc.step*i, X = x(v); el('line',{x1:X,x2:X,y1:T0,y2:H-20,stroke:'var(--grid)'},svg); txt(svg,X,H-6,tickFmt(v,sc.step)+' %',{'text-anchor':'middle'}); }
+    R.forEach((r,i)=>{ const y = T0 + i*rowH, cy = y + rowH/2;
+      txt(svg, L-8, cy+4, r.candidate, {'text-anchor':'end', class:'lbl'});
+      el('rect',{x:L, y:y+7, width:Math.max(2,x(r.share)-L), height:rowH-14, rx:4, fill:'var(--s0)'},svg);
+      el('line',{x1:x(r.ci90[0]),x2:x(r.ci90[1]),y1:cy,y2:cy,stroke:'var(--text-secondary)','stroke-width':1.5},svg);
+      txt(svg, Math.max(x(r.share), x(r.ci90[1]))+6, cy+4, fmt(r.share)+' %', {class:'lbl'});
+      const hit = el('rect',{x:0,y,width:W,height:rowH,fill:'transparent'},svg);
+      hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(r.candidate)}</b>${fmtN(r.commenters)} commentateurs · ${fmt(r.share)} %<br>IC 90 % [${fmt(r.ci90[0])} ; ${fmt(r.ci90[1])}]<br>${r.expressed} ont pris position · soutien ${pct(r.support_share)}`));
+      hit.addEventListener('mouseleave',hideTip); });
+  }
+  CURRENT_DRAW = () => { if (cShare) drawCShare(cShare); draws.forEach(f => f()); };
+  CURRENT_DRAW();
+}
+
+function renderTrendCards(app, card){
+  const T = ALL.trends; if (!T) return [];
+  const draws = [], C = T.calls, rule = T.rule || {};
+  // 1. who is going up, who is going down
+  const cMove = card('movers', 'Qui monte, qui baisse',
+    C ? `Variation de la part de soutien (lissée) entre la semaine du ${wk(C.based_on[0])} et celle du ${wk(C.based_on[1])} : hausse ou baisse au-delà de ±${fmt(100*rule.tau_youtube,0)} pts ; moins de ${rule.min_expressed} commentateurs ayant pris position dans l'une des deux semaines → données insuffisantes.`
+      : 'Il faut deux semaines complètes pour comparer.');
+  if (C) {
+    const rows = C.calls.filter(r => r.call !== 'insufficient').sort((a,b) => b.delta - a.delta), thin = C.calls.filter(r => r.call === 'insufficient');
+    cMove.parentNode.appendChild($(`<p class="sub" id="movers-insufficient">${thin.length ? `<b>Données insuffisantes :</b> ${thin.map(r => esc(r.candidate)).join(', ')}.` : ''}</p>`));
+    draws.push(() => {
+      cMove.innerHTML = ''; if (!rows.length) { cMove.appendChild($(`<p class="sub">Aucun candidat n'a assez de commentateurs ayant pris position.</p>`)); return; }
+      cMove.appendChild($(`<div class="legend"><span><i style="background:${CALL_COL.up}"></i>En hausse</span><span><i style="background:${CALL_COL.stable}"></i>Stable</span><span><i style="background:${CALL_COL.down}"></i>En baisse</span></div>`));
+      const W = cMove.clientWidth || 640, rowH = 28, L = Math.min(170, W*0.36), T0 = 6, H = T0 + rows.length*rowH + 24, svg = el('svg',{width:W,height:H},cMove);
+      const pad = 64, half = (W - L - 2*pad) / 2, m = Math.max(rule.tau_youtube * 2, ...rows.map(r => Math.abs(r.delta))), mid = L + pad + half, x = v => mid + half * v / m;
+      el('line',{x1:mid,x2:mid,y1:T0,y2:H-20,stroke:'var(--axis)'},svg);
+      for (const v of [-rule.tau_youtube, rule.tau_youtube]) el('line',{x1:x(v),x2:x(v),y1:T0,y2:H-20,stroke:'var(--grid)','stroke-dasharray':'3 3'},svg);
+      txt(svg, x(-m), H-6, sgn(-100*m,0)+' pts', {'text-anchor':'start'}); txt(svg, x(m), H-6, sgn(100*m,0)+' pts', {'text-anchor':'end'});
+      rows.forEach((r,i) => { const y = T0 + i*rowH, cy = y + rowH/2, x0 = x(Math.min(0, r.delta)), x1 = x(Math.max(0, r.delta));
+        txt(svg, L-8, cy+4, `${ARROW[r.call]} ${W < 560 ? short(r.candidate) : r.candidate}`, {'text-anchor':'end', class:'lbl'});
+        el('rect',{x:x0, y:y+7, width:Math.max(2, x1-x0), height:rowH-14, rx:3, fill:CALL_COL[r.call]},svg);
+        txt(svg, r.delta >= 0 ? x1+6 : x0-6, cy+4, sgn(100*r.delta)+' pts', {class:'lbl','text-anchor': r.delta >= 0 ? 'start' : 'end'});
+        const hit = el('rect',{x:0,y,width:W,height:rowH,fill:'transparent'},svg);
+        hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(r.candidate)}</b>${CALL_LABEL[r.call]}<br>soutien ${pct(r.share[0])} → ${pct(r.share[1])}<br>${r.expressed[0]} puis ${r.expressed[1]} commentateurs ayant pris position`));
+        hit.addEventListener('mouseleave',hideTip); });
+    });
+  }
+  // 2. week by week, per candidate (small multiples)
+  const S = T.series || {}, cands = Object.keys(S).filter(c => S[c].some(p => (p.expressed||0) > 0));
+  if (cands.length) {
+    const host = card('spark', 'Soutien semaine par semaine', `Part de soutien lissée de chaque candidat, avec son intervalle à 90 %. Le point creux est la semaine en cours (provisoire).`);
+    const callOf = Object.fromEntries((C ? C.calls : []).map(r => [r.candidate, r.call]));
+    draws.push(() => {
+      host.innerHTML = ''; const grid = $(`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px"></div>`); host.appendChild(grid);
+      const weeks = T.weeks || [];
+      cands.forEach(c => {
+        const box = $(`<div class="spark-cell"><div style="font-size:12px"><b>${esc(c)}</b> <span style="color:${CALL_COL[callOf[c]] || 'var(--text-secondary)'}">${ARROW[callOf[c]] || ''}</span></div></div>`); grid.appendChild(box);
+        const W = 170, H = 64, P = 6, svg = el('svg',{width:W,height:H},box), pts = S[c];
+        const xi = w => P + (W - 2*P) * (weeks.length > 1 ? weeks.indexOf(w) / (weeks.length - 1) : .5), y = v => H - P - (H - 2*P) * v;
+        el('line',{x1:P,x2:W-P,y1:y(.5),y2:y(.5),stroke:'var(--grid)'},svg);
+        const band = pts.filter(p => p.interval90).map(p => [xi(p.week), y(p.interval90[1])]).concat(pts.filter(p => p.interval90).slice().reverse().map(p => [xi(p.week), y(p.interval90[0])]));
+        if (band.length > 2) el('polygon',{points: band.map(q => q.join(',')).join(' '), fill:'var(--s0)', 'fill-opacity':.15},svg);
+        const done = pts.filter(p => p.coverage === 'complete');
+        if (done.length > 1) el('polyline',{points: done.map(p => `${xi(p.week)},${y(p.support_share_shrunk)}`).join(' '), fill:'none', stroke:'var(--s0)', 'stroke-width':2},svg);
+        pts.forEach(p => { const k = el('circle',{cx:xi(p.week), cy:y(p.support_share_shrunk), r:3, fill: p.coverage === 'complete' ? 'var(--s0)' : 'var(--surface-1)', stroke:'var(--s0)','stroke-width':1.5},svg);
+          k.addEventListener('mousemove',e=>showTip(e,`<b>${esc(c)}</b>semaine du ${wk(p.week)}${p.coverage === 'complete' ? '' : ' (en cours)'}<br>soutien ${pct(p.support_share_shrunk)} [${pct(p.interval90[0])} ; ${pct(p.interval90[1])}]<br>${p.expressed} commentateurs ayant pris position`));
+          k.addEventListener('mouseleave',hideTip); });
+      });
+    });
+  }
+  // 3. last week's calls vs the latest poll (live record)
+  const L = (T.live || {}).sets || [], last = L[L.length - 1], scored = L.filter(s => s.status === 'scored'), lastScored = scored[scored.length - 1];
+  const cv = card('calls-vs-poll', 'Nos appels vs le dernier sondage',
+    `Chaque lundi, les appels ci-dessus sont enregistrés avant le sondage suivant, puis comparés au premier sondage dont le terrain commence après, face au précédent sondage du même institut avec les mêmes candidats (mouvement au-delà de ±${fmt(rule.tau_poll,0)} pt). Deux repères : « stable » (aucun changement) et « inertie » (le sondage continue dans le sens de son mouvement précédent).`);
+  const sm = (T.live || {}).summary || {};
+  const rateTile = (id, k, v, n) => `<div class="tile" id="${id}"><div class="k">${k}</div><div class="v">${v == null ? '—' : fmt(100*v,0) + ' %'}</div><div class="n">${n}</div></div>`;
+  cv.appendChild($(`<div class="tiles">${rateTile('hit-rule','Nos appels', sm.rule, `${sm.scored || 0} appel(s) vérifié(s)`)}${rateTile('hit-stable','Repère « stable »', sm.stable, 'mêmes appels')}${rateTile('hit-momentum','Repère « inertie »', sm.momentum, 'mêmes appels')}</div>`));
+  if (!L.length) cv.appendChild($(`<div class="banner" id="calls-none"><b>Aucun appel enregistré pour l'instant.</b> Le premier est publié le lundi où une deuxième semaine complète est figée.</div>`));
+  if (last && last.status === 'pending') cv.appendChild($(`<div class="banner" id="calls-pending"><b>En attente du prochain sondage</b> : appels du ${esc(dt(last.made_at))} (semaines du ${wk(last.based_on[0])} → ${wk(last.based_on[1])}). ${last.rows.filter(r => r.call !== 'insufficient').map(r => `${esc(short(r.candidate))} ${ARROW[r.call]}`).join(' · ')}</div>`));
+  if (lastScored) cv.appendChild(callsTable(lastScored, 'calls-table'));
+  // 4. retrospective (after the fact), clearly apart
+  const RS = T.retrospective || {}, rsm = RS.summary || {}, rsets = (RS.sets || []).filter(s => s.status === 'scored');
+  const det = $(`<details id="retro"><summary><b>Vérification rétrospective (calculée après coup)</b> — même règle appliquée aux semaines déjà enregistrées : ${rsm.scored || 0} appel(s) vérifié(s) · nos appels ${rsm.rule == null ? '—' : fmt(100*rsm.rule,0)+' %'} · « stable » ${rsm.stable == null ? '—' : fmt(100*rsm.stable,0)+' %'} · « inertie » ${rsm.momentum == null ? '—' : fmt(100*rsm.momentum,0)+' %'}</summary><p class="sub">Ces appels n'ont pas été publiés à l'avance : ils ne comptent pas comme un test, seulement comme un aperçu.</p></details>`);
+  rsets.forEach((s, i) => det.appendChild(callsTable(s, `retro-table-${i}`)));
+  cv.parentNode.appendChild(det);
+  // 5. method
+  app.appendChild($(`<div class="card" id="trend-how"><h2>Méthode des tendances</h2><ul class="how">
+    <li>Chaque semaine (lundi → dimanche, heure de Paris) est collectée une fois puis <b>figée</b> : elle n'est plus jamais recomptée. La semaine en cours est mise à jour chaque jour.</li>
+    <li>Une semaine compte les commentaires publiés pendant la semaine sur les vidéos de la semaine et des 7 jours précédents. Un commentateur compte une fois par candidat et par semaine.</li>
+    <li>Part de soutien lissée : (soutiens + 20 × 50 %) / (soutiens + critiques + 20), pour qu'un petit échantillon ne produise pas de fausse tendance.</li>
+    <li>Règle ${esc(rule.version || '')} fixée à l'avance (TREND_RULE.md) : seuils, appariement des sondages et repères ne changent pas après coup.</li>
+    <li>On ne conserve que des totaux : aucun texte de commentaire ni identifiant de commentateur (conditions de l'API YouTube).</li></ul></div>`));
+  return draws;
+}
+
+function callsTable(s, id){
+  const P = s.poll || {}, Q = s.previous_poll || {};
+  const res = (r) => !r.scored ? '<span class="sub">non vérifié</span>' : r.hit ? '<b style="color:var(--s2)">✓</b>' : '<b style="color:var(--s7)">✗</b>';
+  const rows = s.rows.filter(r => r.call !== 'insufficient' || r.poll_move);
+  return $(`<div class="scroll" id="${id}"><p class="sub">Appels du ${esc(dt(s.made_at))} (semaines du ${wk(s.based_on[0])} → ${wk(s.based_on[1])}) · sondage ${esc(P.institute || '')} du ${esc(P.start || '')} au ${esc(P.end || '')}${P.hypothesis ? ` (${esc(P.hypothesis)})` : ''}, comparé à celui du ${esc(Q.start || '')}${P.link ? ` · <a href="${esc(P.link)}" rel="noopener">notice</a>` : ''}</p>
+  <table><thead><tr><th>Candidat</th><th>Notre appel</th><th class="num">Sondage</th><th>Mouvement</th><th>Résultat</th><th>Inertie</th></tr></thead><tbody>${rows.map(r => `<tr>
+    <td>${esc(r.candidate)}</td><td style="color:${CALL_COL[r.call]}">${ARROW[r.call]} ${CALL_LABEL[r.call]}</td>
+    <td class="num">${r.poll_move ? `${fmt(r.poll_before,0)} → ${fmt(r.poll_now,0)} % (${sgn(r.poll_delta)})` : '—'}</td>
+    <td>${r.poll_move ? `${ARROW[r.poll_move]} ${CALL_LABEL[r.poll_move]}` : 'absent du sondage'}</td><td>${res(r)}</td>
+    <td>${r.momentum_call ? ARROW[r.momentum_call] : '—'}</td></tr>`).join('')}</tbody></table></div>`);
+}
+'''
+
+
 HIST_JS = r'''// ---------------------------------------------------------------- historical backtests (saved aggregates)
 const METHOD_LABEL = {uniform: 'Parts égales', attention: 'Attention YouTube', attention_stance: 'Attention × soutien'};
 const METHOD_SLOT = {uniform: 'var(--sx)', attention: 'var(--s0)', attention_stance: 'var(--s1)'};
@@ -298,6 +461,7 @@ function tickFmt(v, step){ return step >= 1 ? fmt(v,0) : fmt(v,1); }
 
 // ---------------------------------------------------------------- current outlook (one lookback window)
 function renderLive(D){
+if (D && D.kind === 'commenters') return renderCommenters(D);
 const app = document.getElementById('app');
 { const keep = document.getElementById('poll-reference'); if (keep) document.getElementById('static-cards').appendChild(keep); }
 app.innerHTML = '';
@@ -499,11 +663,14 @@ function drawEstimate(host){
   host.appendChild($(`<p class="sub" style="margin-top:6px">Barres pâles : pas de données de soutien (aucun ajustement). ${noYt.length ? `Sondés sans couverture YouTube (score 0, gardés dans la comparaison) : ${noYt.map(r=>esc(r.candidate)).join(', ')}. ` : ''}${others.length ? `Sans sondage, non affichés : ${others.map(r=>esc(r.candidate)).join(', ')}.` : ''}</p>`));
 }
 
-function drawAll(){ drawShare(cShare); if (cPoll) drawPoll(cPoll); if (cEst) drawEstimate(cEst); if (cStance) drawStance(cStance); drawTrend(cTrend); drawHeat(cHeat); }
+const trendDraws = renderTrendCards(app, card);
+function drawAll(){ drawShare(cShare); if (cPoll) drawPoll(cPoll); if (cEst) drawEstimate(cEst); if (cStance) drawStance(cStance); drawTrend(cTrend); drawHeat(cHeat); trendDraws.forEach(f => f()); }
 CURRENT_DRAW = drawAll; drawAll(); drawTable();
 }
 
 __HIST_JS__
+
+__TRENDS_JS__
 
 // ---------------------------------------------------------------- shell: tabs + lookback
 const BT = ALL.backtest || {windows:{}};
@@ -511,11 +678,12 @@ const WINDOWS = [...new Set([...Object.keys(ALL.windows), ...Object.keys(BT.wind
 let TAB = (location.hash === '#historique') ? 'hist' : 'live';
 let WIN = WINDOWS.includes(String(ALL.default_window)) ? String(ALL.default_window) : WINDOWS[WINDOWS.length-1];
 const shell = document.getElementById('shell');
+const winLabel = (w) => (ALL.window_labels || {})[w] || `${w} derniers jours`;
 shell.appendChild($(`<div><h1>${esc(ALL.title)}</h1>
   <div class="bar"><div class="tabs" role="tablist">
     <button role="tab" id="tab-live" aria-controls="app">Perspectives 2027</button>
     <button role="tab" id="tab-hist" aria-controls="hist">Rétrospectives (backtests)</button></div>
-  <label>Période : <select id="lookback">${WINDOWS.map(w=>`<option value="${w}">${w} derniers jours</option>`).join('')}</select></label></div>
+  <label>Période : <select id="lookback">${WINDOWS.map(w=>`<option value="${w}">${esc(winLabel(w))}</option>`).join('')}</select></label></div>
   <p class="sub" id="window-dates"></p></div>`));
 const sel = shell.querySelector('#lookback');
 function windowFor(tab){ return tab === 'live' ? ALL.windows[WIN] : (BT.windows || {})[WIN]; }
@@ -527,7 +695,7 @@ function show(){
   document.getElementById('hist').hidden = TAB !== 'hist';
   const W = windowFor(TAB), label = TAB === 'live' ? 'données jusqu\'au' : 'seuil pré-électoral';
   document.getElementById('window-dates').innerHTML = W
-    ? `Fenêtre de ${esc(WIN)} jours : du <b id="win-start">${esc(dt(W.start))}</b> au <b id="win-end">${esc(dt(W.end || W.cutoff))}</b> (${label})`
+    ? `${esc(TAB === 'live' && ALL.window_labels ? winLabel(WIN) : `Fenêtre de ${WIN} jours`)} : du <b id="win-start">${esc(dt(W.start))}</b> au <b id="win-end">${esc(dt(W.end || W.cutoff))}</b> (${label})`
     : `Fenêtre de ${esc(WIN)} jours : indisponible pour cet onglet`;
   hideTip();
   if (TAB === 'live') renderLive(W); else renderHist(BT, WIN);
@@ -539,4 +707,4 @@ show();
 let rt; addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(()=>{ if (CURRENT_DRAW) CURRENT_DRAW(); }, 120); });
 </script></body></html>
 """
-TEMPLATE = TEMPLATE.replace("__HIST_JS__", HIST_JS)
+TEMPLATE = TEMPLATE.replace("__HIST_JS__", HIST_JS).replace("__TRENDS_JS__", TRENDS_JS)
