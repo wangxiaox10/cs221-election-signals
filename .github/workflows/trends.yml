@@ -91,7 +91,21 @@ jobs:
       - name: Log the calls of the week that just ended (once; calls older than 4 weeks are removed)
         run: python trends.py predict
 
+      - name: Keep the history and calls for the next run
+        uses: actions/upload-artifact@v4
+        with:
+          name: stance-history
+          path: |
+            history/stance_weekly.jsonl
+            history/predictions.jsonl
+            history/publications.jsonl
+          retention-days: 2
+          if-no-files-found: error
+
       - name: Collect and save the 2027 outlook charts
+        id: outlook
+        # The weekly history is already saved. A collection failure can use the previous outlook.
+        continue-on-error: true
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: |
@@ -106,22 +120,25 @@ jobs:
           _, _, dashboard = publish.validate_run(run)
           windows = dashboard["windows"]
           if not any(window.get("n_videos", 0) for window in windows.values()):
-              raise SystemExit("No videos matched the outlook; keeping the last published dashboard")
+              raise SystemExit("No videos matched the outlook")
           snapshot = json.dumps({"windows": windows}, ensure_ascii=False)
           problems = publish.scan("outlook.json", snapshot)
           if problems:
               raise SystemExit("; ".join(problems))
-          Path("history/outlook.json").write_text(snapshot, encoding="utf-8")
+          (Path(os.environ["RUNNER_TEMP"]) / "outlook.json").write_text(snapshot, encoding="utf-8")
           PY
 
-      - name: Keep the outlook, history and calls for the next run
+      - name: Keep the new outlook snapshot
+        id: outlook_artifact
+        if: steps.outlook.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: stance-history
-          path: |
-            history/stance_weekly.jsonl
-            history/predictions.jsonl
-            history/publications.jsonl
-            history/outlook.json
+          name: outlook-snapshot
+          path: ${{ runner.temp }}/outlook.json
           retention-days: 2
           if-no-files-found: error
+
+      - name: Report when the outlook did not refresh
+        if: steps.outlook.outcome == 'failure' || steps.outlook_artifact.outcome == 'failure'
+        run: echo "Weekly history saved. Dashboard will use the latest unexpired outlook snapshot if available." >> "$GITHUB_STEP_SUMMARY"
