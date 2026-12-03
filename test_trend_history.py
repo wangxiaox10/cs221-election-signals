@@ -395,7 +395,7 @@ def test_daily_workflow_keeps_the_history_only_as_a_short_lived_artifact():
     assert "python trend_history.py collect" in wf
     uploads = re.findall(r"uses: actions/upload-artifact@v4\n\s+with:\n((?:\s+\S.*\n)+)", wf)
     assert len(uploads) == 1                                                  # nothing else leaves the runner
-    assert "name: stance-history" in uploads[0] and "path: history/stance_weekly.jsonl" in uploads[0]
+    assert "name: stance-history" in uploads[0] and re.search(r"path: (\|\n\s+)?history/stance_weekly\.jsonl", uploads[0])
     assert f"retention-days: {th.ARTIFACT_DAYS}" in uploads[0]
     assert "history/" in (root / ".gitignore").read_text(encoding="utf-8").split()
 
