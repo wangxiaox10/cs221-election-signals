@@ -3,6 +3,11 @@
   "timezone": "Europe/Paris",
   "public_url": "https://election.xiaowang.dev",
   "project_end": "2027-05-02T20:00",
+  "digest": {
+    "_comment": "Digest data retention (#28): every subscriber row is deleted this many days after project_end; unconfirmed addresses are deleted this many days after their link expired.",
+    "purge_days_after_end": 30,
+    "purge_unconfirmed_after_days": 7
+  },
   "rounds": [
     {"name": "premier tour", "vote_date": "2027-04-18"},
     {"name": "second tour", "vote_date": "2027-05-02"}

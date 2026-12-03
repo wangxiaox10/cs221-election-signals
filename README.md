@@ -108,7 +108,7 @@ Collected videos, comments, stance labels and `run.log` never leave the runner, 
 
 ### Weekly digest signup (#27)
 
-Visitors can sign up for a weekly e-mail digest from the card at the bottom of the dashboard. Signup uses double opt-in: the visitor asks, receives a link, and confirms. Unsubscribe (#28) and sending the digest (#30) come later.
+Visitors can sign up for a weekly e-mail digest from the card at the bottom of the dashboard. Signup uses double opt-in: the visitor asks, receives a link, and confirms. Unsubscribing and data deletion are described below (#28). Sending the digest (#30) comes later.
 
 **How it works.** `worker/index.js` runs only for `/api/*`; every other path is served from `site/public` as before.
 - `POST /api/subscribe` validates the address and stores it as `pending`. It then sends a confirmation link through Resend. The link is valid for 48 hours.
@@ -144,6 +144,7 @@ Visitors can sign up for a weekly e-mail digest from the card at the bottom of t
    npx wrangler secret put DIGEST_FROM --env production          # Display Name <sender on the verified domain>
    npx wrangler secret put DIGEST_REPLY_TO --env production      # optional, a monitored mailbox: the privacy note says to reply for deletion requests
    npx wrangler secret put SUBSCRIBER_HASH_KEY --env production  # 32+ random bytes, e.g. python -c "import secrets; print(secrets.token_urlsafe(32))"
+   npx wrangler secret put UNSUBSCRIBE_SECRET --env production   # another 32+ random bytes (#28)
    npx wrangler secret put SIGNUP_TEST_ADDRESSES --env production  # your test address(es), comma-separated
    ```
    Don't change `SUBSCRIBER_HASH_KEY` once people have subscribed. Address lookups depend on it.
@@ -154,6 +155,29 @@ Visitors can sign up for a weekly e-mail digest from the card at the bottom of t
    npx wrangler dev --env production
    ```
 7. **Test in production** with your test address while `SIGNUP_ENABLED` is `"false"`: sign up, confirm, and check the row with `npx wrangler d1 execute DB --remote --env production --command "select status, lang, created_at, confirmed_at from subscribers"`. Then set `"true"` and deploy.
+
+### Unsubscribe and data deletion (#28)
+
+**The unsubscribe link.** Every digest carries a personal link, `/api/unsubscribe?t=…`. The token is `<id>.<HMAC-SHA256>`, signed with the `UNSUBSCRIBE_SECRET` secret over the subscriber id and the date the subscription started. When someone unsubscribes and later signs up again, the start date changes, so a link from the old subscription stops working.
+
+**How unsubscribing works.**
+- Opening the link shows an "Unsubscribe me" button, and pressing it unsubscribes. The button is there because mail scanners open links on their own.
+- Mail clients that support one-click unsubscribe POST to the same URL (RFC 8058). For the sender (#30), `unsubscribeHeaders()` in `worker/unsubscribe.js` gives the `List-Unsubscribe` and `List-Unsubscribe-Post` headers.
+- Unsubscribing deletes the address straight away. Only `email_hash`, the status and the dates stay.
+- Unsubscribing twice is harmless.
+
+**Deletion schedule** (the `digest` section of `site/config.json`). A daily Cron Trigger (`worker/index.js` → `purge()`) deletes:
+- unconfirmed addresses 7 days after their confirmation link expired;
+- every subscriber row, and the rate-limit counters, once `project_end` plus `purge_days_after_end` days has passed. With the current config that's 30 days, so 1 June 2027 at 20:00 Paris time. The first daily run after that is at 03:23 UTC on 2 June.
+
+Valid unsubscribe links keep working for as long as their row exists, including the hours between the purge date and that first run. A link only says the data has been deleted once the purge has actually removed the rows.
+
+The privacy note (`/privacy`, linked from the signup form and every digest) states these dates from the config.
+
+**Manual deletion.** If the Cron Trigger ever can't run, delete the data by hand:
+```powershell
+npx wrangler d1 execute DB --remote --env production --command "DELETE FROM subscribers; DELETE FROM rate_limits"
+```
 
 **Tests.** `node --test --no-warnings 'worker/test/*.test.mjs'` needs Node 22+. It runs the API against a D1 test double on `node:sqlite` with the real migrations. It covers signup to confirmation, expired, invalid and reused tokens, duplicates, rate limits, the switch and the calendar. `test_signup.py` checks the form, the privacy note and the publish checks. With `jsdom` installed, it also drives the form in all three languages. The workflow runs the Worker tests before every deployment.
 

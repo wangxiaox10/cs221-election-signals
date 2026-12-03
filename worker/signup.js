@@ -7,6 +7,7 @@
 //   POST /api/subscribe            email, lang (en | fr | zh-CN): double opt-in signup
 //   GET  /api/confirm?token=…      page with a "confirm" button (link scanners only GET)
 //   POST /api/confirm              token: pending → confirmed
+//   GET|POST /api/unsubscribe      ./unsubscribe.js (#28)
 //
 // Bindings and settings (README "Weekly digest signup"):
 //   DB                    D1 database (migrations/)
@@ -17,11 +18,13 @@
 //   DIGEST_REPLY_TO       secret, optional: monitored mailbox for replies (privacy requests)
 //   SUBSCRIBER_HASH_KEY   secret: key for the address and IP hashes (32+ random bytes)
 //   SIGNUP_TEST_ADDRESSES secret, optional: comma-separated addresses allowed while closed
+//   UNSUBSCRIBE_SECRET    secret: key for unsubscribe links (./unsubscribe.js, #28)
 //
 // Addresses never reach logs: errors are logged as codes only.
 import config from "../site/config.json" with { type: "json" };
 import copy from "../site/signup_copy.json" with { type: "json" };
 import { signupState } from "./calendar.js";
+import { handleUnsubscribe } from "./unsubscribe.js";
 
 export const TOKEN_TTL_MS = 48 * 3600 * 1000;
 export const RESEND_AFTER_MS = 3600 * 1000;
@@ -50,7 +53,7 @@ export function normEmail(v) {
   return s.length <= 254 && EMAIL_RX.test(s) && s.split("@")[0].length <= 64 ? s : null;
 }
 
-function fmtDate(iso, lang, withTime = false) {
+export function fmtDate(iso, lang, withTime = false) {
   const opts = { timeZone: config.timezone, day: "numeric", month: "long", year: "numeric" };
   if (withTime) Object.assign(opts, { hour: "2-digit", minute: "2-digit" });
   return new Intl.DateTimeFormat(copy.languages[lang].date_locale, opts).format(new Date(iso));
@@ -58,7 +61,7 @@ function fmtDate(iso, lang, withTime = false) {
 
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-async function hmac(key, msg) {
+export async function hmac(key, msg) {
   const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" },
     false, ["sign"]);
   return hex(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(msg)));
@@ -74,7 +77,7 @@ function newToken() {
 }
 
 const testAddresses = (env) => String(env.SIGNUP_TEST_ADDRESSES || "").split(",").map(normEmail).filter(Boolean);
-const iso = (d) => d.toISOString();
+export const iso = (d) => d.toISOString();
 
 const SECURITY = {
   "Cache-Control": "no-store",
@@ -82,15 +85,15 @@ const SECURITY = {
   "X-Content-Type-Options": "nosniff",
 };
 
-function json(status, body, extra = {}) {
+export function json(status, body, extra = {}) {
   return new Response(JSON.stringify(body), {
     status, headers: { "Content-Type": "application/json; charset=utf-8", ...SECURITY, ...extra },
   });
 }
 
-const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-function page(status, lang, title, body, extra = {}) {
+export function page(status, lang, title, body, extra = {}) {
   const html = `<!doctype html><html lang="${lang}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title>
 <body style="font-family:system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:0 1rem;line-height:1.5">
@@ -143,10 +146,18 @@ async function sendConfirmation(env, deps, { to, lang, link, site, end }) {
 }
 
 // ----------------------------------------------------------------------------------- handlers
-async function readForm(request) {
+export async function readForm(request) {
   const len = Number(request.headers.get("Content-Length") || 0);
   if (len > MAX_BODY) return null;
   const type = request.headers.get("Content-Type") || "";
+  if (type.includes("multipart/form-data")) {
+    // RFC 8058 allows the one-click body as multipart/form-data too; text fields only
+    if (!len) return null;                         // an unsized multipart body isn't read
+    try {
+      const fd = await request.formData();
+      return Object.fromEntries([...fd].filter(([, v]) => typeof v === "string" && v.length <= MAX_BODY));
+    } catch { return null; }
+  }
   const raw = await request.text();
   if (raw.length > MAX_BODY) return null;
   if (type.includes("application/json")) {
@@ -206,6 +217,8 @@ async function subscribe(request, env, deps, now) {
      VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?4)
      ON CONFLICT(email_hash) DO UPDATE SET
        email = excluded.email, lang = excluded.lang, status = 'pending', confirmed_at = NULL,
+       created_at = CASE WHEN subscribers.status = 'unsubscribed' THEN excluded.created_at ELSE subscribers.created_at END,
+       unsubscribed_at = NULL,
        confirm_token_hash = excluded.confirm_token_hash, confirm_expires_at = excluded.confirm_expires_at,
        confirm_sent_at = excluded.confirm_sent_at
      WHERE subscribers.status = 'unsubscribed'
@@ -301,6 +314,7 @@ export async function handle(request, env, deps = {}) {
       if (request.method === "GET" || request.method === "POST") return await confirm(request, env, now);
       return json(405, { ok: false, code: "method_not_allowed" }, { Allow: "GET, POST" });
     }
+    if (pathname === "/api/unsubscribe") return await handleUnsubscribe(request, env, now);
     if (pathname.startsWith("/api/")) return json(404, { ok: false, code: "not_found" });
   } catch (e) {
     console.error(`api: unhandled ${e && e.name}`);   // no message: it could echo a bound address

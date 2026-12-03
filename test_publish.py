@@ -179,6 +179,7 @@ def test_deploy_config_and_workflow():
     prod = cfg["env"]["production"]
     assert [d["binding"] for d in prod["d1_databases"]] == ["DB"]
     assert prod["vars"]["SIGNUP_ENABLED"] == "false"                    # public signup off by default
+    assert len(prod["triggers"]["crons"]) == 1                          # #28: daily purge
     assert cfg["env"]["production"]["routes"] == [{"pattern": "election.xiaowang.dev", "custom_domain": True}]
     assert set(cfg["env"]) == {"production"}
     assert cfg["env"]["production"]["workers_dev"] is False
