@@ -41,7 +41,7 @@ code defines a threshold. The prose and the block must agree (a test checks).
 
 ## Baselines, scored on exactly the same (call, candidate) pairs
 - **Stable:** always predict no change.
-- **Poll momentum:** predict the direction of the target firm's latest move **already published when the call was made**: its two latest polls with the same line-up whose publication date (or fieldwork end + 1 day, `polls.known_on`) is on or before the call's day. A pair without such a move has no momentum call and counts as a miss for that baseline.
+- **Poll momentum:** predict the direction of the target firm's latest move **already published when the call was made**: its two latest polls with the same line-up whose publication date (or fieldwork end + 1 day, `polls.known_on`) is **before** the call's day. A publication date alone can't show a poll was out at the time of a call made that day (the 2022 replay calls at Monday 00:00), so same-day publications are left out. A pair without such a move has no momentum call and counts as a miss for that baseline.
 
 _Amended before the 2022 replay (#33) was run and before any live call was scored: momentum now only uses polls published by the call's time, so the baseline can't see a move nobody knew of yet. The thresholds moved into the block above unchanged._
 

@@ -264,7 +264,8 @@ def report(entries: list[dict], rule: dict, doc_meta: dict, polls: list) -> dict
     insufficient = sum(1 for r in called if r["call"] == "insufficient")
     scored = [r for r in rows if r.get("scored")]
     not_polled = sum(1 for r in rows if r["call"] != "insufficient" and not r.get("scored"))
-    per_week = [[r for r in e["rows"] if r.get("scored")] for e in entries if e["status"] == "scored"]
+    # a week counts as scored only if at least one candidate call in it was scored
+    per_week = [w for w in ([r for r in e["rows"] if r.get("scored")] for e in entries if e["status"] == "scored") if w]
     beats = None
     rates = _rates(scored)
     if scored:
@@ -301,6 +302,19 @@ def report(entries: list[dict], rule: dict, doc_meta: dict, polls: list) -> dict
     }
 
 
+def summary_markdown(rep: dict) -> str:
+    """The lines the workflow writes to its run summary (and the CLI prints)."""
+    s = rep["summary"]
+    b = s["bootstrap_over_weeks"]
+    return "\n".join([
+        "### Stance-trend replay, 2022 (#33)",
+        f"- prediction weeks with at least one scored call: {s['weeks_scored']} of {s['prediction_times']}",
+        f"- calls scored: {s['scored']}; insufficient data: {s['insufficient']} (abstention {s['abstention_rate']})",
+        f"- hit rate: rule {s['hit_rate']['rule']}, stable {s['hit_rate']['stable']}, momentum {s['hit_rate']['momentum']}",
+        f"- 90% interval over {b['weeks']} week(s): {b['ci90']}",
+    ]) + "\n"
+
+
 def evaluate(collection: str, out: str = REPORT, polls_source: str | None = None, rule_path: str | None = None) -> dict:
     rule = trend_rule.load(rule_path) if rule_path else trend_rule.load()
     with open(collection, encoding="utf-8") as f:
@@ -329,7 +343,13 @@ def main(argv=None) -> int:
     e.add_argument("--collection", required=True)
     e.add_argument("--out", default=REPORT)
     e.add_argument("--polls", help="NSPPolls presidentielle.json path or URL (default: download)")
+    m = sub.add_parser("summary", help="print a saved report's summary as Markdown")
+    m.add_argument("--report", default=REPORT)
     args = ap.parse_args(argv)
+    if args.cmd == "summary":
+        with open(args.report, encoding="utf-8") as f:
+            sys.stdout.write(summary_markdown(json.load(f)))
+        return 0
     if args.cmd == "collect":
         doc = collect(args.out, channels=args.channel, max_upload_pages=args.max_upload_pages,
                       max_comment_pages=args.max_comment_pages)
@@ -337,7 +357,7 @@ def main(argv=None) -> int:
         return 0
     rep = evaluate(args.collection, args.out, args.polls)
     s = rep["summary"]
-    print(f"{s['weeks_scored']} of {s['prediction_times']} prediction weeks scored; {s['scored']} calls scored, "
+    print(f"{s['weeks_scored']} of {s['prediction_times']} prediction weeks with a scored call; {s['scored']} calls scored, "
           f"{s['insufficient']} insufficient ({s['abstention_rate']}); hit rate {s['hit_rate']} → {args.out}",
           file=sys.stderr)
     return 0

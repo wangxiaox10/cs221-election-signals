@@ -28,10 +28,10 @@ def _iso(t):
     return t.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def collection(**over) -> dict:
+def collection(plan=None, **over) -> dict:
     """A synthetic 2022 collection: one video per candidate and week, labelled comments in that week."""
     videos, comments, k = [], [], 0
-    for cand, weeks in PLAN.items():
+    for cand, weeks in (plan or PLAN).items():
         for wi, (sup, opp) in enumerate(weeks):
             ws = WEEKS[wi]
             vid = f"v{wi}{NAME[cand][:3]}"
@@ -120,6 +120,50 @@ def test_replay_calls_and_targets():
     assert e2["poll"]["id"] == "ifop-4" and e2["previous_poll"]["id"] == "ifop-3"
     assert e2["momentum_polls"] == ["ifop-2", "ifop-1"]            # ifop-3 came out on 5 April
     assert r2["Valérie Pécresse"]["momentum_call"] == "up"        # ifop-1 → ifop-2, not ifop-2 → ifop-3
+
+
+def test_momentum_ignores_polls_published_on_the_prediction_day():
+    # an Ifop poll fielded 25–27 March and published on Monday 28 March, the day of the 00:00 call:
+    # its date alone can't show it was out at midnight, so 28 March's momentum doesn't use it
+    same_day = ("ifop-sameday", "Ifop", "2022-03-25", "2022-03-27", "2022-03-28", _sh(11, 11))
+    rep, _ = run(polls=POLLS + [same_day])
+    e1, _ = _rows(rep, P1)
+    assert e1["momentum_polls"] == ["ifop-1", "ifop-0"]
+    assert e1["previous_poll"]["id"] == "ifop-sameday"           # the target comparison is about fieldwork, not news
+    # published the day before, it was public at midnight and is used
+    rep, _ = run(polls=POLLS + [same_day[:4] + ("2022-03-27",) + same_day[5:]])
+    assert _rows(rep, P1)[0]["momentum_polls"] == ["ifop-sameday", "ifop-1"]
+    # the helper itself: strictly before the call's day
+    import polls as pl
+    ps = tb.load_polls(nsppolls(os.path.join(tempfile.mkdtemp(), "p.json"), POLLS + [same_day]))
+    target = next(p for p in ps if p.id == "ifop-2")
+    assert [p.id for p in tr.momentum_pair(ps, target, date(2022, 3, 28))] == ["ifop-1", "ifop-0"]
+    assert [p.id for p in tr.momentum_pair(ps, target, date(2022, 3, 29))] == ["ifop-sameday", "ifop-1"]
+    assert pl.known_on(next(p for p in ps if p.id == "ifop-sameday")) == date(2022, 3, 28)
+
+
+def test_weeks_count_only_if_a_call_was_scored():
+    # every candidate abstains (too few commenters taking a side), though both weeks have target polls
+    rep, out = run(collection(plan={c: [(3, 2), (4, 1), (5, 2)] for c in PLAN}))
+    s = rep["summary"]
+    assert [e["status"] for e in rep["predictions"]] == ["scored", "scored"]       # targets existed
+    assert s["scored"] == 0 and s["insufficient"] == s["candidate_weeks"] == 24 and s["abstention_rate"] == 1.0
+    assert s["weeks_scored"] == 0 and s["bootstrap_over_weeks"]["weeks"] == 0
+    assert s["hit_rate"] == {"rule": None, "stable": None, "momentum": None} and s["beats_baseline"] is None
+    md = tb.summary_markdown(rep)
+    assert "prediction weeks with at least one scored call: 0 of 2" in md and "calls scored: 0;" in md
+    # the workflow writes exactly this, through the CLI
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert tb.main(["summary", "--report", out]) == 0
+    assert buf.getvalue() == md
+    # a collection gap in the week of 28 March leaves one of the two weeks scored
+    doc = collection()
+    doc["truncated_videos"] = [next(v["id"] for v in doc["videos"] if v["id"].startswith("v2"))]
+    rep, _ = run(doc)
+    assert rep["summary"]["weeks_scored"] == 1 and "1 of 2" in tb.summary_markdown(rep)
 
 
 def test_the_cutoff_guard_applies_at_each_prediction_time():
@@ -312,6 +356,7 @@ def test_workflow_is_manual_and_keeps_only_the_report():
     uploads = re.findall(r"uses: actions/upload-artifact@v4\n\s+with:\n((?:\s+\S.*\n)+)", wf)
     assert len(uploads) == 1 and "path: backtests/trend2022.json" in uploads[0]
     assert f"retention-days: {th.KEEP_DAYS}" in uploads[0]
+    assert 'python trend_backtest.py summary --report backtests/trend2022.json >> "$GITHUB_STEP_SUMMARY"' in wf
     assert "secrets.YOUTUBE_API_KEY" in wf.split("Replay the rule", 1)[0]         # only the collection uses the key
     assert "YOUTUBE_API_KEY" not in wf.split("Replay the rule", 1)[1]
 

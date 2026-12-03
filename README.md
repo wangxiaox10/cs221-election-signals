@@ -532,7 +532,7 @@ In CI, run **Actions → Trend backtest 2022 → Run workflow**. It collects Fra
   - **Why not the poll average:** the issue suggested comparing poll averages, but the live calls are checked per firm. The replay tests the rule as written, so the two can't diverge.
 - **Baselines**, on exactly the same (week, candidate) pairs:
   - **stable:** always no change;
-  - **momentum:** the target firm's latest move **already published** at the prediction time. A pair without one counts as a miss.
+  - **momentum:** the target firm's latest move **already published** at the prediction time, meaning published on an earlier day, since a date alone can't show a poll was out by midnight. A pair without one counts as a miss.
 - **Report** (`backtests/trend2022.json`, aggregates only): hit rates, confusion matrices (up / stable / down) and the abstention rate, each next to both baselines. It adds a bootstrap over prediction weeks, because one week's calls for different candidates are correlated.
 
 **Result: not run yet.** The 2022 comments need the production API key, so the first result will come from the workflow above. This section will then report it as it is, including if the rule doesn't beat "stable" or momentum.

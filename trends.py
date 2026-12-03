@@ -300,11 +300,13 @@ def poll_target(polls: list, public_at: datetime) -> tuple | None:
 
 
 def momentum_pair(polls: list, poll, call_day: date) -> tuple | None:
-    """The target firm's latest move already published on `call_day`: its two latest polls with the
-    same line-up known by then (polls.known_on: publication date, else fieldwork end + 1 day)."""
+    """The target firm's latest move already published before `call_day`: its two latest polls with
+    the same line-up known on an earlier day (polls.known_on: publication date, else fieldwork end + 1
+    day). Strictly before: a publication date alone can't show the poll was out when a call was made
+    that day (the 2022 replay calls at Monday 00:00)."""
     import polls as pl
     known = sorted((p for p in polls if p.institute == poll.institute and pl.lineup(p) == pl.lineup(poll)
-                    and pl.known_on(p) <= call_day), key=lambda p: (p.start, p.end, p.id))
+                    and pl.known_on(p) < call_day), key=lambda p: (p.start, p.end, p.id))
     return (known[-1], known[-2]) if len(known) >= 2 else None
 
 

@@ -60,15 +60,7 @@ jobs:
         run: |
           python trend_backtest.py evaluate --collection "$RUNNER_TEMP/trend2022-collection.json" \
             --out backtests/trend2022.json
-          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          s = json.load(open("backtests/trend2022.json", encoding="utf-8"))["summary"]
-          print("### Stance-trend replay, 2022 (#33)")
-          print(f"- prediction weeks scored: {s['weeks_scored']} of {s['prediction_times']}")
-          print(f"- calls scored: {s['scored']}; insufficient data: {s['insufficient']} (abstention {s['abstention_rate']})")
-          print(f"- hit rate: rule {s['hit_rate']['rule']}, stable {s['hit_rate']['stable']}, momentum {s['hit_rate']['momentum']}")
-          print(f"- 90% interval over weeks: {s['bootstrap_over_weeks']['ci90']}")
-          PY
+          python trend_backtest.py summary --report backtests/trend2022.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the report
         uses: actions/upload-artifact@v4
