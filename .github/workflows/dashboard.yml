@@ -1,8 +1,8 @@
 # Build the election dashboard and publish it on Cloudflare (#13).
 #
-# The page uses the saved outlook, weekly stance totals, and direction calls from the "Stance trends"
-# workflow's stance-history artifact, plus polls_2027.csv. Publishing makes no YouTube API calls. It runs after each
-# successful "Stance trends" run, daily as a fallback, and on demand. A run that fails, falls in an
+# The page uses the "Stance trends" workflow's outlook-snapshot and stance-history artifacts,
+# plus polls_2027.csv. Publishing makes no YouTube API calls. It runs after each successful
+# "Stance trends" run, daily as a fallback, and on demand. A run that fails, falls in an
 # election blackout window or comes after the project end deploys nothing, so the last good dashboard
 # stays online. GitHub e-mails the maintainer when a scheduled run fails.
 #
@@ -146,6 +146,22 @@ jobs:
             gh run download "$pub_run" --repo "$GITHUB_REPOSITORY" --name call-publications --dir "$RUNNER_TEMP/pub" || true
           fi
           python trends.py publications --merge "$RUNNER_TEMP/pub/publications.jsonl"
+
+      - name: Download the latest unexpired outlook
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        shell: bash
+        run: |
+          outlook_run=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=outlook-snapshot&per_page=100" |
+            jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+                and (.workflow_run.head_repository_id | tostring) == $repo)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$outlook_run" ]; then
+            gh run download "$outlook_run" --repo "$GITHUB_REPOSITORY" --name outlook-snapshot --dir history
+          fi
 
       - name: Build the dashboard from the stored outlook and weekly totals (no API calls)
         # Keep the last published site if the outlook has not been collected yet.
