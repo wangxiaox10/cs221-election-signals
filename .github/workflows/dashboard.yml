@@ -15,9 +15,15 @@ on:
   schedule:
     - cron: "23 5 * * 1"          # Mondays 05:23 UTC (06:23 / 07:23 Paris)
   workflow_dispatch:
+    inputs:
+      refresh_2022_backtest:
+        description: "Collect and publish the 2022 historical backtest"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: dashboard-production
@@ -39,6 +45,45 @@ jobs:
 
       - name: Install dependencies
         run: python -m pip install numpy
+
+      - name: Restore the last 2022 backtest
+        if: inputs.refresh_2022_backtest != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        shell: bash
+        run: |
+          if [ -f backtests/pres2022.json ]; then exit 0; fi
+          run_id=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=historical-backtest-2022&per_page=100" |
+            jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+                and (.workflow_run.head_repository_id | tostring) == $repo)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name historical-backtest-2022 --dir backtests
+          fi
+
+      - name: Collect and score the 2022 backtest
+        if: inputs.refresh_2022_backtest == true
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        shell: bash
+        run: |
+          python backtest_2022.py collect --discovery search --channel @FRANCE24 --channel @franceinfo --channel @BFMTV \
+            --max-search-pages 1 --max-comment-pages 20 --out "$RUNNER_TEMP/2022-videos.json"
+          python stance.py fetch --videos "$RUNNER_TEMP/2022-videos.json" --candidates 2022 \
+            --before 2022-04-08T22:00:00Z --max-pages 20 --out "$RUNNER_TEMP/2022-comments.json"
+          python backtest_report.py --videos "$RUNNER_TEMP/2022-videos.json" --comments "$RUNNER_TEMP/2022-comments.json" \
+            --out backtests/pres2022.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("backtests/pres2022.json").read_text(encoding="utf-8"))
+          if "attention" not in report["windows"]["30"]["methods"]:
+              raise SystemExit("2022 collection did not yield enough coverage for the attention backtest.")
+          PY
 
       - name: Run the pipeline (collect, polls, stance, rank, dashboard)
         env:
@@ -63,6 +108,15 @@ jobs:
           name: site-production-${{ github.run_number }}
           path: site/public
           retention-days: 90
+
+      - name: Keep the aggregate 2022 backtest for the next run
+        if: steps.publish.outputs.status == 'ready' && hashFiles('backtests/pres2022.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-backtest-2022
+          path: backtests/pres2022.json
+          retention-days: 90
+          if-no-files-found: error
 
       - name: Deploy to Cloudflare
         id: deploy
