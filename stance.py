@@ -63,7 +63,8 @@ def _parse_ts(ts: str) -> datetime:
 
 def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relevance",
                    disabled: list | None = None, before: datetime | None = None,
-                   incomplete: list | None = None, edited: list | None = None) -> list[dict]:
+                   incomplete: list | None = None, edited: list | None = None,
+                   after: datetime | None = None) -> list[dict]:
     """Top-level comments of each video. A video with comments disabled (API reason
     "commentsDisabled") is skipped and appended to `disabled`; any other API failure
     (quotaExceeded, forbidden, ...) is raised rather than read as "no comments".
@@ -77,16 +78,21 @@ def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relev
     The API returns a comment's *current* text, so a comment posted before the cutoff but edited at or
     after it (`updatedAt >= before`) carries post-cutoff text. Those are dropped and appended to
     `edited` as {"videoId", "commentId", "publishedAt", "updatedAt"} so the exclusions can be reported.
+
+    With `after` (timezone-aware, for weekly collection, #32): only comments published at or after it
+    are returned, ordering is forced to "time", and a video's walk stops at the first page that reaches
+    older comments. A video is then `incomplete` only if `max_pages` ran out before reaching `after`.
     """
     from urllib.error import HTTPError
     from run_ranker import get
-    if before is not None:
-        if before.tzinfo is None:
-            raise ValueError("before must be timezone-aware")
-        order = "time"
+    for bound, name in ((before, "before"), (after, "after")):
+        if bound is not None:
+            if bound.tzinfo is None:
+                raise ValueError(f"{name} must be timezone-aware")
+            order = "time"
     out = []
     for vid in video_ids:
-        token, pages = None, 0
+        token, pages, reached = None, 0, False
         while True:
             if pages >= max_pages:
                 if incomplete is not None:
@@ -105,6 +111,12 @@ def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relev
             pages += 1
             for th in page.get("items", []):
                 c = th["snippet"]["topLevelComment"]["snippet"]
+                if after is not None:
+                    if not c.get("publishedAt"):
+                        continue                               # undated: can't place it in a week
+                    if _parse_ts(c["publishedAt"]) < after:
+                        reached = True                         # newest first: the rest is older still
+                        continue
                 if before is not None:
                     if not (c.get("publishedAt") and _parse_ts(c["publishedAt"]) < before):
                         continue
@@ -119,7 +131,7 @@ def fetch_comments(video_ids: list[str], max_pages: int = 3, order: str = "relev
                             "publishedAt": c.get("publishedAt"), "updatedAt": c.get("updatedAt"),
                             "likeCount": c.get("likeCount", 0)})
             token = page.get("nextPageToken")
-            if not token:
+            if not token or reached:
                 break
     return out
 

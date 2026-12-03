@@ -184,7 +184,7 @@ def test_deploy_config_and_workflow():
     assert cfg["env"]["production"]["workers_dev"] is False
     wf = (root / ".github" / "workflows" / "dashboard.yml").read_text(encoding="utf-8")
     assert "workflow_dispatch" in wf and "schedule" in wf
-    assert "name: production" in wf and "command: deploy --env production" in wf
+    assert "name: production" in wf and re.search(r"command: deploy\b.*--env production", wf)
     assert "inputs.target" not in wf
     assert "if: steps.publish.outputs.status == 'ready'" in wf                       # gate before deploy
     assert "upload-artifact" in wf and "path: site/public" in wf and "path: runs" not in wf

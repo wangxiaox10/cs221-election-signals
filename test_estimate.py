@@ -222,7 +222,7 @@ def test_cli_with_polls_and_fewer_than_three_shared_candidates():
         assert set(summary["poll_reference"]["average"]) == {"Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour"}
         for name in ("Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour"):
             assert name in html                                       # every published poll row is on the page
-        assert "Calibration attention / sondage indisponible" in _markup(html)
+        assert "Attention-vs-poll calibration unavailable" in _markup(html)       # English by default (#38)
         assert set(_poll_table_rows(html)) == {"Marine Le Pen", "Jean-Luc Mélenchon", "Éric Zemmour"}
         ve = summary["vote_estimate"]
         if shared == 0:
@@ -273,9 +273,10 @@ def test_flat_polls_file_renders_an_average_only_table():
                          "--html", html_path, "--summary", paths["sum"]])
     html = open(html_path, encoding="utf-8").read()
     rows = _poll_table_rows(html)
-    assert rows == {"Marine Le Pen": ["33.0 %"], "Jean-Luc Mélenchon": ["14.0 %"], "Éric Zemmour": ["6.0 %"]}
+    assert rows == {"Marine Le Pen": ["33.0%"], "Jean-Luc Mélenchon": ["14.0%"], "Éric Zemmour": ["6.0%"]}
     m = _markup(html)
-    assert "Calibration attention / sondage indisponible" in m and "le détail par sondage n'y figure pas" in m
+    assert "Attention-vs-poll calibration unavailable" in m and "which has no per-poll detail" in m
+    assert 'data-i18n="pollref.calib_missing"' in m              # re-rendered in French or Chinese by the page
     assert "getElementById('poll-reference')" in html            # the script moves the card, never drops it
     assert json.load(open(paths["sum"], encoding="utf-8"))["poll_reference"]["polls"] == []
     # with detailed rows, the same card gains one column per poll
@@ -285,7 +286,7 @@ def test_flat_polls_file_renders_an_average_only_table():
          "shares": {"Marine Le Pen": 32, "Éric Zemmour": 7}}]}}
     card = render_poll_reference(meta)
     rows = _poll_table_rows(f"<html>{card}</html>")
-    assert rows["Marine Le Pen"] == ["32.0 %", "33.0 %"] and rows["Jean-Luc Mélenchon"] == ["—", "14.0 %"]
+    assert rows["Marine Le Pen"] == ["32.0%", "33.0%"] and rows["Jean-Luc Mélenchon"] == ["—", "14.0%"]
     assert "javascript:" not in card                             # only http(s) notice links
     # no average values, no card
     assert render_poll_reference({"poll_reference": {"average": {}, "polls": []}}) == ""

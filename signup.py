@@ -4,7 +4,7 @@ signup.py — the weekly digest signup form and privacy note on the public site 
 The form posts to the Worker's /api/subscribe (worker/index.js); nothing about subscribers is ever
 written into the site. Copy comes from site/signup_copy.json, shared with the Worker, in English,
 French and Simplified Chinese. The form follows the page language (<html lang>, which the
-dashboard's language switch sets) and the digest is sent in the language chosen at signup.
+dashboard's language switch (#38) sets) and the digest is sent in the language chosen at signup.
 
 The calendar in site/config.json is embedded too, so a page published before a blackout or the
 project end still shows signup as closed at the right moment; the Worker enforces it (410).
@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parent
 COPY = ROOT / "site" / "signup_copy.json"
 TOKEN_TTL_HOURS = 48
-DEFAULT_LANG = "fr"
+DEFAULT_LANG = "en"                       # same as i18n.DEFAULT, the dashboard default
 
 _MONTHS = {
     "en": ["January", "February", "March", "April", "May", "June", "July", "August", "September",

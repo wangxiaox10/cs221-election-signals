@@ -36,7 +36,7 @@ def test_copy_catalog_is_complete():
 
 
 def test_card_states_cadence_end_date_storage_and_privacy():
-    html = signup.render_card(CFG, COPY)
+    html = signup.render_card(CFG, COPY, lang="fr")
     assert '<form id="signup-form" method="post" action="/api/subscribe">' in html
     assert 'name="email" type="email" required' in html and 'name="lang" value="fr"' in html
     assert "Un e-mail par semaine" in html and "2 mai 2027" in html          # cadence and end date
@@ -113,13 +113,13 @@ def test_form_in_the_browser():
     res = drive("2026-12-10T12:00:00Z")
     assert not res["errors"], res["errors"]
     s = {x["tag"]: x for x in res["steps"]}
-    assert s["load"]["lang"] == "fr" and s["load"]["status"] == "" and not s["load"]["disabled"]
-    assert "valide" in s["invalid"]["status"] and s["invalid"]["kind"] == "error"
+    assert s["load"]["lang"] == "en" and s["load"]["status"] == "" and not s["load"]["disabled"]
+    assert "valid e-mail" in s["invalid"]["status"] and s["invalid"]["kind"] == "error"
     assert len(res["requests"]) == 4                                 # the invalid address never left the page
     req = res["requests"][0]
-    assert req["url"] == "/api/subscribe" and req["method"] == "POST" and req["body"]["lang"] == "fr"
+    assert req["url"] == "/api/subscribe" and req["method"] == "POST" and req["body"]["lang"] == "en"
     assert req["headers"]["Accept"] == "application/json" and req["body"]["website"] == ""
-    assert "lien de confirmation" in s["ok"]["status"] and s["ok"]["kind"] == "ok"
+    assert "confirmation link" in s["ok"]["status"] and s["ok"]["kind"] == "ok"
     # the card follows the page language, including the last result and the digest language
     assert s["en"]["title"] == "Weekly digest by e-mail" and "2 May 2027" in s["en"]["lead"]
     assert "confirmation link" in s["en"]["status"] and "written in English" in s["en"]["language"]
@@ -132,10 +132,10 @@ def test_form_in_the_browser():
 
     # blackout: closed with the reopening time, in the page language; after the end: closed for good
     s = {x["tag"]: x for x in drive("2027-04-17T09:00:00Z")["steps"]}
-    assert s["load"]["disabled"] and "premier tour" in s["load"]["status"] and "18 avril 2027" in s["load"]["status"]
+    assert s["load"]["disabled"] and "premier tour" in s["load"]["status"] and "18 April 2027" in s["load"]["status"]
     assert "Signup is paused" in s["en"]["status"]
     s = {x["tag"]: x for x in drive("2027-05-02T18:00:00Z")["steps"]}
-    assert s["load"]["disabled"] and "terminé le 2 mai 2027" in s["load"]["status"]
+    assert s["load"]["disabled"] and "ended on 2 May 2027" in s["load"]["status"]
     assert s["zh"]["status"] == "订阅已关闭：项目已于2027年5月2日结束。"
 
 

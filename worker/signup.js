@@ -36,13 +36,13 @@ const EMAIL_RX = /^[^\s@"<>()[\]\\,;:]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0
 // ------------------------------------------------------------------------------------ helpers
 export function t(key, lang, vars = {}) {
   const m = copy.messages[key];
-  const s = (m && (m[lang] || m.fr)) || key;
+  const s = (m && (m[lang] || m.en)) || key;
   return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
 }
 
 export const normLang = (v) => {
   const s = String(v || "").trim();
-  return LANGS.find((l) => l.toLowerCase() === s.toLowerCase()) || "fr";
+  return LANGS.find((l) => l.toLowerCase() === s.toLowerCase()) || "en";   // site default (#38)
 };
 
 export function normEmail(v) {

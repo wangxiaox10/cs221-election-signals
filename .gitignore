@@ -26,3 +26,6 @@ runs/
 site/public/
 .wrangler/
 node_modules/
+
+# weekly stance aggregates live in a short-lived workflow artifact, never in git (README, "Data retention")
+history/
