@@ -481,7 +481,9 @@ def test_history_page_in_each_language():
 def test_workflows_publish_from_stored_data():
     wf = (Path(ROOT) / ".github" / "workflows" / "trends.yml").read_text(encoding="utf-8")
     assert "python trends.py predict" in wf
-    upload = re.search(r"uses: actions/upload-artifact@v4\n\s+with:\n((?:\s+\S.*\n)+)", wf).group(1)
+    history_upload = wf.index("- name: Keep the history and calls")
+    outlook_collect = wf.index("- name: Collect and save the 2027 outlook")
+    upload = wf[history_upload:outlook_collect]
     assert "history/stance_weekly.jsonl" in upload and "history/predictions.jsonl" in upload   # both, in the artifact
     assert "git push" not in wf and "git commit" not in wf and "contents: write" not in wf
     dash = (Path(ROOT) / ".github" / "workflows" / "dashboard.yml").read_text(encoding="utf-8")
@@ -503,9 +505,19 @@ def test_workflows_publish_from_stored_data():
     assert pub_up and int(pub_up.group(1)) == th.ARTIFACT_DAYS
     assert "--name call-publications" in dash and dash.index("trends.py publications --merge") < dash.index("pipeline.py --from-history")
     assert "--name call-publications" in wf and wf.index("trends.py publications --merge") < wf.index("python trends.py predict")
-    assert "history/publications.jsonl" in upload and "history/outlook.json" in upload
-    assert 'python pipeline.py --stance --runs-dir "$RUNNER_TEMP/outlook-runs"' in wf
-    assert "publish.scan" in wf and "No saved 2027 outlook" in build
+    assert "history/publications.jsonl" in upload and "outlook.json" not in upload
+    outlook_upload = wf.index("- name: Keep the new outlook snapshot")
+    assert history_upload < outlook_collect < outlook_upload
+    collect_step = wf[outlook_collect:outlook_upload]
+    assert "continue-on-error: true" in collect_step and "publish.scan" in collect_step
+    assert 'python pipeline.py --stance --runs-dir "$RUNNER_TEMP/outlook-runs"' in collect_step
+    assert 'Path(os.environ["RUNNER_TEMP"]) / "outlook.json"' in collect_step
+    upload_step = wf[outlook_upload:wf.index("- name: Report when the outlook")]
+    assert "if: steps.outlook.outcome == 'success'" in upload_step and "continue-on-error: true" in upload_step
+    assert "name: outlook-snapshot" in upload_step and "retention-days: 2" in upload_step
+    outlook_download = dash[dash.index("- name: Download the latest unexpired outlook"):dash.index("Build the dashboard from the stored")]
+    assert ".expired == false" in outlook_download and "--name outlook-snapshot --dir history" in outlook_download
+    assert "No saved 2027 outlook" in build
     # the digest step is kept, after a ready publish, and its artifact follows the 4-week retention
     assert "python digest.py --summary runs/latest/summary.json" in dash
     assert dash.index("Validate and assemble") < dash.index("Build the weekly digest edition") < dash.index("Deploy to Cloudflare")
