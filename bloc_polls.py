@@ -30,7 +30,7 @@ import sys
 from datetime import date, timedelta
 
 import elections as el
-from polls import NSPPOLLS_URL, Poll, load_csv, load_nsppolls
+from polls import NSPPOLLS_URL, Poll, known_on, load_csv, load_nsppolls
 
 OFFSETS = (182, 91, 30, 7)          # snapshot dates, in days before the vote (T-6 months … T-1 week)
 HORIZON = 14                        # days, for momentum and target B
@@ -44,7 +44,8 @@ def last_poll_day(election: el.Election) -> date:
 
 
 def known(p: Poll, as_of: date, lag_days: int) -> bool:
-    return p.end + timedelta(days=lag_days) <= as_of
+    """Published by `as_of`: publication date when known, else fieldwork end + lag (#17)."""
+    return known_on(p, lag_days) <= as_of
 
 
 def hypothesis_blocs(p: Poll, election: el.Election, level: str) -> tuple[dict[str, float], set[str]]:
@@ -81,7 +82,8 @@ def bloc_average(polls: list[Poll], election: el.Election, as_of: date, window_d
     since = as_of - timedelta(days=window_days)
     by_poll: dict[str, list[Poll]] = {}
     for p in polls:
-        if p.round == 1 and known(p, as_of, lag_days) and p.end >= since:
+        # fielded inside the window and by the snapshot day, and published by then
+        if p.round == 1 and since <= p.end <= as_of and known(p, as_of, lag_days):
             by_poll.setdefault(p.id, []).append(p)
     if not by_poll:
         return None
@@ -95,7 +97,8 @@ def bloc_average(polls: list[Poll], election: el.Election, as_of: date, window_d
             for b, v in shares.items():
                 acc[b] = acc.get(b, 0.0) + v / len(hyps)
         sample = sum(h.sample for h in hyps) / len(hyps)
-        per_poll.append({"id": pid, "institute": hyps[0].institute, "end": hyps[0].end, "sample": sample,
+        per_poll.append({"id": pid, "institute": hyps[0].institute, "end": hyps[0].end,
+                         "published": hyps[0].published, "sample": sample,
                          "blocs": acc, "hypotheses": len(hyps)})
     latest: dict[str, dict] = {}
     for r in sorted(per_poll, key=lambda r: (r["end"], r["sample"], r["id"])):
@@ -113,8 +116,11 @@ def bloc_average(polls: list[Poll], election: el.Election, as_of: date, window_d
     return {"as_of": as_of.isoformat(), "shares": shares, "n_polls": len(chosen),
             "institutes": sorted(r["institute"] for r in chosen), "unmapped": sorted(unmapped),
             "polls": [{"id": r["id"], "institute": r["institute"], "end": r["end"].isoformat(),
+                       "published": r["published"].isoformat() if r["published"] else None,
                        "hypotheses": r["hypotheses"], "weight": round(r["weight"], 2)} for r in chosen],
-            "method": f"round 1; known at fieldwork end + {lag_days} d; fieldwork ending within {window_days} d; "
+            "method": f"round 1; known on the publication date when the source or notice link gives it "
+                      f"({sum(r['published'] is not None for r in chosen)} of {len(chosen)} polls), else fieldwork "
+                      f"end + {lag_days} d; fieldwork ending within {window_days} d; "
                       f"mean over each poll's hypotheses; latest poll per institute; "
                       f"weight 0.5^(age/{half_life_days}d) x sqrt(sample); level {level}"}
 
@@ -196,7 +202,7 @@ def main(argv=None):
     common.add_argument("--level", choices=el.LEVELS, default="coarse")
     common.add_argument("--window", type=int, default=14, help="fieldwork lookback in days (default 14)")
     common.add_argument("--lag", type=int, default=2, choices=range(0, 31), metavar="0-30",
-                        help="days from fieldwork end to publication (default 2)")
+                        help="days from fieldwork end to publication when no publication date is known (default 2)")
     common.add_argument("--half-life", type=float, default=5.0)
     s = sub.add_parser("snapshot", parents=[common]); s.add_argument("--as-of", type=date.fromisoformat, required=True)
     m = sub.add_parser("samples", parents=[common])
