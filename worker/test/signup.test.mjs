@@ -348,6 +348,25 @@ test("copy catalog: every message in every language with the same placeholders",
   assert.doesNotMatch(JSON.stringify(copy), /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}/);
 });
 
+test("signup accepts the site's own origin and refuses Origin: null and foreign origins", async () => {
+  // Why the site is served with Referrer-Policy: same-origin (publish.py): under no-referrer, browsers
+  // send Origin: null on the signup card's same-origin POST, and that is refused here.
+  const s = setup();
+  try {
+    const post = (email, origin) => s.call("/api/subscribe", {
+      method: "POST", body: new URLSearchParams({ email, lang: "en" }).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json",
+                 ...(origin ? { Origin: origin } : {}) },
+    });
+    assert.equal((await post("one" + "@" + "example.org", ORIGIN)).status, 202);
+    for (const origin of ["null", "https://foreign.example"]) {
+      const r = await post("two" + "@" + "example.org", origin);
+      assert.equal(r.status, 403, origin);
+      assert.equal((await r.json()).code, "forbidden");
+    }
+  } finally { s.restore(); }
+});
+
 test("the entry module exports only the default handler", async () => {
   // workerd rejects any other named export of the main module as an invalid entrypoint
   assert.deepEqual(Object.keys(await import("../index.js")), ["default"]);

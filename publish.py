@@ -56,10 +56,13 @@ FORBIDDEN = [
 ]
 SECRET_ENV = ("YOUTUBE_API_KEY", "CLOUDFLARE_API_TOKEN", "RESEND_API_KEY")
 
+# Referrer-Policy is same-origin, not no-referrer: with no-referrer, browsers send `Origin: null` on
+# the signup card's same-origin POST to /api/subscribe, which the Worker refuses (403). The site's
+# URLs carry no secrets (only ?lang=); the Worker's own token pages keep no-referrer.
 HEADERS = """/*
   Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
-  Referrer-Policy: no-referrer
+  Referrer-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   Cache-Control: public, max-age=300
 /release.json
