@@ -180,7 +180,8 @@ python digest.py --summary runs/latest/summary.json --release site/public/releas
 
 **Election phase and poll rounds:**
 - The phase comes from the edition's **publication time** (`published_at` in `release.json`, Paris time), not from the data cutoff. A digest published after the first round reads it as held, even if its data ends before the vote.
-- Each poll is listed under the heading of **its own round**: new first-round polls, new run-off polls, or historical once that round is held. Rounds are never mixed under one heading.
+- Each poll is listed under the heading of **its own round**: new first-round polls, new run-off polls, or historical first-round polls between the rounds. Rounds are never mixed under one heading.
+- **No digest after the result:** once the final round closes (2 May 2027, 20:00 Paris, the end of its blackout window in `site/config.json`), `digest.py` builds nothing and exits 4 (archived). That holds even if `project_end` is moved later to keep the site up.
 - A poll counts as a run-off only when its source says `round: 2`. `polls.py` now writes each poll's round. A poll with no stated round goes under its own heading.
 
 **Summary contract:** the digest reads any `summary.json` that states:

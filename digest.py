@@ -15,7 +15,9 @@ The sender (#30) replaces {{UNSUBSCRIBE_URL}} and {{PRIVACY_URL}} per recipient.
 passes through here, and every output goes through publish.py's leak scan.
 
 Nothing is written when the pipeline run failed or publish.py did not return "ready" (paused
-during a blackout, archived after the project end, or invalid). Exit codes follow publish.py:
+during a blackout, archived after the project end, or invalid), and never once the final round has
+closed (the second round's result, 2 May 2027 at 20:00 Paris): there is no post-election digest,
+even if project_end is moved later to keep the site up. Exit codes follow publish.py:
 0 written, 1 invalid input or leak, 3 paused, 4 archived.
 
 The same inputs always give the same edition: rerunning a week reproduces its id and content, and
@@ -126,8 +128,6 @@ TEXT = {
     "polls.h.r1.historic": _m("Sondages du premier tour (historique)", "First-round polls (historical)",
                               "第一轮民调（历史）"),
     "polls.h.r2": _m("Nouveaux sondages du second tour", "New run-off polls", "第二轮（决选）新民调"),
-    "polls.h.r2.historic": _m("Sondages du second tour (historique)", "Run-off polls (historical)",
-                              "第二轮（决选）民调（历史）"),
     "polls.h.unknown": _m("Nouveaux sondages (tour non précisé)", "New polls (round not stated)",
                           "新民调（未注明轮次）"),
     "polls.none": _m("Aucun nouveau sondage depuis la dernière édition.", "No new poll since the last edition.",
@@ -151,10 +151,6 @@ TEXT = {
                   "The first round took place on {date}. First-round campaign data is historical; only "
                   "second-round polls, when there are any, are about the run-off.",
                   "第一轮投票已于 {date} 举行。第一轮竞选数据仅供参考；只有第二轮民调（如有）反映决选情况。"),
-    "after": _m("Le second tour a eu lieu le {date}. Les données de campagne et les sondages de ce résumé sont "
-                "historiques.",
-                "The second round took place on {date}. The campaign data and polls in this digest are historical.",
-                "第二轮投票已于 {date} 举行。本摘要中的竞选数据和民调均为历史数据。"),
     "footer.why": _m("Vous recevez cet e-mail parce que vous vous êtes inscrit·e au résumé hebdomadaire.",
                      "You get this e-mail because you signed up for the weekly digest.",
                      "您收到此邮件是因为您订阅了每周摘要。"),
@@ -251,13 +247,18 @@ def snapshot(summary: dict) -> dict:
             "poll_ids": sorted(poll_key(p, summary) for p in polls)}
 
 
+def final_close(cfg: dict) -> datetime:
+    """When the final round's polls close and its result is out: the end of its blackout window
+    (2 May 2027 20:00 Paris). No digest is built from then on."""
+    return max(end for _, _, end in publish.blackout_windows(cfg))
+
+
 def phase(day: date, cfg: dict) -> tuple[str, list[date]]:
-    """'before' the first round, 'between' the rounds, or 'after' the second, and the vote dates.
-    `day` is the publication day: a round counts as held from the day after its vote."""
+    """'before' the first round or 'between' the rounds, and the vote dates. `day` is the
+    publication day: a round counts as held from the day after its vote. (There is no 'after':
+    build() refuses editions once the final round has closed.)"""
     votes = sorted(date.fromisoformat(r["vote_date"]) for r in cfg["rounds"])
-    if day <= votes[0]:
-        return "before", votes
-    return ("between" if len(votes) > 1 and day <= votes[1] else "after"), votes
+    return ("before" if day <= votes[0] else "between"), votes
 
 
 def build(summary: dict, release: dict, previous: dict | None, cfg: dict) -> dict:
@@ -275,9 +276,17 @@ def build(summary: dict, release: dict, previous: dict | None, cfg: dict) -> dic
     cutoff = _day(release.get("data_cutoff") or win.get("end") or summary.get("window_end"), tz)
     if not cutoff:
         raise NoDigest("invalid", "no data cutoff in release.json or summary.json")
-    published = _day(release.get("published_at") or summary.get("generated_at"), tz)
+    published_iso = release.get("published_at") or summary.get("generated_at")
+    published = _day(published_iso, tz)
     if not published:
         raise NoDigest("invalid", "no publication time in release.json (published_at) or summary.json (generated_at)")
+    published_at = datetime.fromisoformat(published_iso.replace("Z", "+00:00"))
+    if published_at.tzinfo is None:
+        published_at = published_at.replace(tzinfo=tz)
+    close = final_close(cfg)
+    if published_at >= close:
+        raise NoDigest("archived", f"the final round closed on {close:%d/%m/%Y %H:%M} ({cfg['timezone']}): "
+                                   "no digest after the result")
     edition_id = cutoff.isoformat()
     snap = snapshot(summary)
 
@@ -357,8 +366,6 @@ def sections(e: dict, lang: str) -> dict:
              else t("first", lang)]
     if e["phase"] == "between":
         intro.append(t("between", lang, date=fmt_date(e["first_round"], lang)))
-    elif e["phase"] == "after":
-        intro.append(t("after", lang, date=fmt_date(e["votes"][-1], lang)))
     cov = e["coverage"]
     notes = []
     if cov["truncated"]:
@@ -375,7 +382,7 @@ def sections(e: dict, lang: str) -> dict:
                       + " \u00b7 " + ", ".join(f"{c} {fmt_pct(v, lang)}" for c, v in
                                                 sorted((p.get("shares") or {}).items(), key=lambda kv: -kv[1])[:5]))
     # one heading per round, never mixed; a round already held reads as historical; the current round first
-    held = {"before": set(), "between": {1}, "after": {1, 2}}[e["phase"]]
+    held = {"before": set(), "between": {1}}[e["phase"]]
     order = (2, 1, None) if e["phase"] == "between" else (1, 2, None)
     groups = []
     for rnd in order:

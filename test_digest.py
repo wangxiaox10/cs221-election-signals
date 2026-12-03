@@ -196,10 +196,6 @@ def test_phase_follows_the_publication_date_not_the_data_cutoff():
     # the vote day itself is still before; Paris time decides the day
     assert write(s, {"status": "ready", "data_cutoff": cutoff, "published_at": "2027-04-18T21:59:00Z"})[0]["phase"] == "before"
     assert write(s, {"status": "ready", "data_cutoff": cutoff, "published_at": "2027-04-18T22:00:00Z"})[0]["phase"] == "between"
-    # after the run-off: both rounds are history, with its own intro
-    meta, done = write(s, {"status": "ready", "data_cutoff": cutoff, "published_at": "2027-05-04T07:00:00Z"})
-    assert meta["phase"] == "after" and "The second round took place on 2 May 2027" in done["edition.en.txt"]
-    assert "first round took place" not in done["edition.en.txt"]
     # older release.json files without published_at fall back to the run's generated_at, never the cutoff
     s2 = dict(s, generated_at="2027-04-20T07:00:00+00:00")
     assert write(s2, {"status": "ready", "data_cutoff": cutoff})[0]["phase"] == "between"
@@ -245,6 +241,38 @@ def test_summary_contract_commenters_from_stored_history():
             raise AssertionError("expected NoDigest")
         except digest.NoDigest as e:
             assert e.status == "invalid"
+
+
+def test_no_digest_once_the_second_rounds_result_is_out():
+    cutoff = "2027-05-01T05:00:00+00:00"
+    s = summary(1, window_end=cutoff, generated_at=cutoff)
+    rel = lambda at: {"status": "ready", "data_cutoff": cutoff, "published_at": at}
+    assert digest.final_close(CFG).isoformat() == "2027-05-02T20:00:00+02:00"      # polls close, result out
+    # a minute before the close is still a between-rounds edition (in practice the blackout pauses it)
+    assert write(s, rel("2027-05-02T17:59:00Z"))[0]["phase"] == "between"
+    # from 20:00 Paris on 2 May, and every day after, nothing is built
+    for at in ("2027-05-02T18:00:00Z", "2027-05-03T05:00:00Z", "2027-06-15T05:00:00Z"):
+        out = Path(tempfile.mkdtemp())
+        try:
+            digest.write_edition(s, rel(at), None, CFG, out, {})
+            raise AssertionError("expected NoDigest for " + at)
+        except digest.NoDigest as e:
+            assert e.status == "archived" and "no digest after the result" in str(e)
+        assert list(out.iterdir()) == []
+    # even if project_end is moved later to keep the site up, the digest stops at the result
+    later = dict(CFG, project_end="2027-06-30T20:00")
+    try:
+        digest.write_edition(s, rel("2027-05-03T05:00:00Z"), None, later, Path(tempfile.mkdtemp()), {})
+        raise AssertionError("expected NoDigest")
+    except digest.NoDigest as e:
+        assert e.status == "archived"
+    # the CLI answers 4 (archived), like publish.py after the project end
+    d = Path(tempfile.mkdtemp())
+    (d / "summary.json").write_text(json.dumps(s), encoding="utf-8")
+    (d / "release.json").write_text(json.dumps(rel("2027-05-04T06:00:00Z")), encoding="utf-8")
+    assert digest.main(["--summary", str(d / "summary.json"), "--release", str(d / "release.json"),
+                        "--out", str(d / "out")]) == 4
+    assert "after" not in {k.split(".")[0] for k in digest.TEXT}             # no post-election wording left
 
 
 def test_a_surveys_run_off_result_is_new_after_its_first_round_was_shown():
