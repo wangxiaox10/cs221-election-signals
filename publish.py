@@ -1,8 +1,8 @@
 """
 publish.py — validate a pipeline run and assemble the public site for Cloudflare (#13).
 
-Only files written here are published: the dashboard, a 404 page, release.json (data cutoff,
-status) and _headers. Nothing from the run folder is copied as is: collected videos, comments,
+Only files written here are published: the dashboard (with the digest signup form, #27), a 404
+page, the privacy note, release.json (data cutoff, status) and _headers. Nothing from the run folder is copied as is: collected videos, comments,
 stance labels and logs stay out of the web assets.
 
     python publish.py --run runs/latest --out site/public
@@ -20,7 +20,11 @@ Checks before anything is written:
       embedded data parses;
     - no secret or personal data in the page: no API key, no environment secret value, no comment
       text or commenter fields, no e-mail address;
+    - every form posts to this site's /api/ (the Worker), never to another origin;
     - every file is under Cloudflare's 25 MiB per-asset limit.
+
+The Content-Security-Policy in _headers allows no third-party request: scripts and styles are
+inline, fetch() and form posts may only go to this origin ('self'), nothing else loads.
 """
 from __future__ import annotations
 
@@ -33,6 +37,8 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import signup
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / "site" / "config.json"
@@ -51,7 +57,7 @@ FORBIDDEN = [
 SECRET_ENV = ("YOUTUBE_API_KEY", "CLOUDFLARE_API_TOKEN", "RESEND_API_KEY")
 
 HEADERS = """/*
-  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=()
@@ -134,6 +140,9 @@ def validate_run(run: Path) -> tuple[str, dict, dict]:
     for marker in ('id="tab-live"', 'id="tab-hist"', 'id="lookback"'):
         if marker not in html:
             raise Invalid(f"dashboard is missing {marker} (both tabs and the lookback selector are required)")
+    for action in re.findall(r'<form\b[^>]*\baction="([^"]*)"', html):
+        if not action.startswith("/api/"):
+            raise Invalid(f"a form posts to {action!r}: forms may only post to this site's /api/")
     payload = _payload(html)
     if not payload.get("windows"):
         raise Invalid("dashboard has no lookback windows")
@@ -166,7 +175,8 @@ def assemble(run: Path, out: Path, now: datetime | None = None, cfg: dict | None
     cfg = cfg or load_config()
     html, summary, payload = validate_run(run)
     status, reason = calendar_status(now or datetime.now(ZoneInfo(cfg["timezone"])), cfg)
-    files = {"index.html": html, "404.html": NOT_FOUND, "_headers": HEADERS}
+    files = {"index.html": html, "404.html": NOT_FOUND, "privacy.html": signup.render_privacy(cfg),
+             "_headers": HEADERS}
     info = release_info(summary, payload, status, reason)
     files["release.json"] = json.dumps(info, ensure_ascii=False, indent=1)
     problems = [p for name, text in files.items() for p in scan(name, text, env)]

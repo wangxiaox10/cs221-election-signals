@@ -62,14 +62,15 @@ The tab is built to take more elections later: the 2024 European and legislative
 
 ## Publishing on Cloudflare (#13)
 
-The public site is **https://election.xiaowang.dev**: a Cloudflare Worker that serves static files only (`wrangler.jsonc`, no Worker code). The apex site at `xiaowang.dev` is untouched. Visitors see both tabs without signing in.
+The public site is **https://election.xiaowang.dev**: a Cloudflare Worker (`wrangler.jsonc`) that serves static files, plus a small API for the weekly digest signup (`worker/`, see below). The apex site at `xiaowang.dev` is untouched. Visitors see both tabs without signing in.
 
-**What gets published.** `publish.py` validates a pipeline run and writes the only four files that go online: `index.html` (the dashboard), `404.html`, `release.json` (status, data cutoff, window states, commit) and `_headers` (a strict Content-Security-Policy and no-referrer).
+**What gets published.** `publish.py` validates a pipeline run and writes the only five files that go online: `index.html` (the dashboard, with the digest signup form), `404.html`, `privacy.html` (the digest privacy note), `release.json` (status, data cutoff, window states, commit) and `_headers` (a strict Content-Security-Policy and no-referrer). The policy allows no third-party request: fetches and form posts may only go to the site itself.
 
 It refuses to publish in these cases, and the last good dashboard stays online:
 - the run failed;
 - the dashboard lacks either tab or the lookback selector;
-- the page contains an API key, the value of a secret environment variable, comment text, commenter identifiers or an e-mail address.
+- the page contains an API key, the value of a secret environment variable, comment text, commenter identifiers or an e-mail address;
+- a form posts anywhere other than the site's own `/api/`.
 
 Collected videos, comments, stance labels and `run.log` never leave the runner, and the workflow uploads only `site/public`.
 
@@ -87,7 +88,7 @@ Collected videos, comments, stance labels and `run.log` never leave the runner, 
    python publish.py            # → site/public, prints "ready: …; data cutoff …"
    ```
 3. **Check the build locally.** Run `npx wrangler dev --env production` and check both tabs and the Période selector at the local address Wrangler prints.
-4. **Create a deployment token.** In Cloudflare → My Profile → API Tokens, create a custom token with Account › Workers Scripts › Edit and Zone › Workers Routes › Edit on `xiaowang.dev`. If the custom-domain step fails with an authorisation error, also add Zone › DNS › Edit on that zone.
+4. **Create a deployment token.** In Cloudflare → My Profile → API Tokens, create a custom token with Account › Workers Scripts › Edit, Account › D1 › Edit and Zone › Workers Routes › Edit on `xiaowang.dev`. If the custom-domain step fails with an authorisation error, also add Zone › DNS › Edit on that zone.
 5. **Configure GitHub Actions.** In Settings → Environments, create `production` and add `YOUTUBE_API_KEY`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (Workers & Pages → Account details). Restrict deployments to `main`. Leave required reviewers off for unattended weekly updates.
 6. **Run the first deployment.** After merging to `main`, open Actions → Dashboard → Run workflow and use `main`. The Worker attaches `election.xiaowang.dev` as its custom domain. Verify the dashboard loads over HTTPS and check the cutoff in the run summary.
 7. **Scheduled runs.** The same workflow runs every Monday at 05:23 UTC. A failed run leaves the previous dashboard online.
@@ -95,7 +96,56 @@ Collected videos, comments, stance labels and `run.log` never leave the runner, 
 
 **Rollback** to the last good dashboard. Either list versions with `npx wrangler deployments list --env production` and run `npx wrangler rollback <version-id> --env production`, or download the `site-production-<run>` artifact (kept 90 days) into `site/public` and run `npx wrangler deploy --env production`.
 
-The weekly e-mail digest (D1, Resend, double opt-in) is the second part of #13 and isn't built yet.
+### Weekly digest signup (#27)
+
+Visitors can sign up for a weekly e-mail digest from the card at the bottom of the dashboard. Signup uses double opt-in: the visitor asks, receives a link, and confirms. Unsubscribe (#28) and sending the digest (#30) come later.
+
+**How it works.** `worker/index.js` runs only for `/api/*`; every other path is served from `site/public` as before.
+- `POST /api/subscribe` validates the address and stores it as `pending`. It then sends a confirmation link through Resend. The link is valid for 48 hours.
+- `GET /api/confirm` shows a "Confirm" button, and `POST /api/confirm` sets the row to `confirmed`. The button is there because mail scanners open links on their own, so a single GET can't count as consent.
+- An expired, invalid or already-used link shows a page with a way to sign up again.
+
+**Privacy and abuse protections.**
+- **Neutral replies.** A pending address gets at most one new link per hour. A confirmed address gets the same reply as a new one, so the form can't be used to find out who is subscribed.
+- **Rate limits.** A D1 counter allows 10 attempts per IP per hour and 5 per address per day. IPs are stored only as keyed hashes, and those are deleted after 24 hours.
+- **Hashes only.** Tokens are stored only as SHA-256 hashes, and addresses are looked up by an HMAC.
+- **Clean logs.** Errors are logged as codes, never with addresses.
+
+**Calendar.** Signup is closed during each blackout window and after `project_end`. Both come from `site/config.json`, which the Worker bundles. The form says signup is closed (it reads the same calendar from the page), and the API returns `410`.
+
+**Languages.** The form follows the page language (`<html lang>`), with copy in English, French and Simplified Chinese from `site/signup_copy.json`. That file is shared by the Worker and `signup.py`. The digest is sent in the language chosen at signup, and the form says which one that is.
+
+**Switch.** `SIGNUP_ENABLED` in `wrangler.jsonc` is the public switch, and it ships as `"false"`. While it is off, only the addresses in the `SIGNUP_TEST_ADDRESSES` secret can sign up. Others are told signup isn't open yet. The weekly send (#30) gets its own switch. Turn public signup on only after signup, confirmation, test delivery and unsubscribe have been checked with a test address.
+
+**Setup** (once, before merging this into `main`, because the weekly deployment needs the database):
+
+1. **Create the database** and put its id in `wrangler.jsonc` (`env.production.d1_databases[0].database_id`, replacing `REPLACE_WITH_D1_DATABASE_ID`). The id isn't a secret.
+   ```powershell
+   npx wrangler d1 create election-digest
+   ```
+2. **Apply the migrations.** The workflow also does this before each deploy.
+   ```powershell
+   npx wrangler d1 migrations apply DB --remote --env production
+   ```
+3. **Set up Resend.** Verify a sending domain (for example a subdomain of `xiaowang.dev`) and create an API key with sending access only.
+4. **Set the Worker secrets.** They live in Cloudflare and never pass through GitHub Actions or the repository:
+   ```powershell
+   npx wrangler secret put RESEND_API_KEY --env production
+   npx wrangler secret put DIGEST_FROM --env production          # Display Name <sender on the verified domain>
+   npx wrangler secret put DIGEST_REPLY_TO --env production      # optional, a monitored mailbox: the privacy note says to reply for deletion requests
+   npx wrangler secret put SUBSCRIBER_HASH_KEY --env production  # 32+ random bytes, e.g. python -c "import secrets; print(secrets.token_urlsafe(32))"
+   npx wrangler secret put SIGNUP_TEST_ADDRESSES --env production  # your test address(es), comma-separated
+   ```
+   Don't change `SUBSCRIBER_HASH_KEY` once people have subscribed. Address lookups depend on it.
+5. **Add the D1 permission** (Account › D1 › Edit) to the GitHub deployment token.
+6. **Test locally.** Apply the migrations to a local database and start the Worker. With test values for the secrets in a `.dev.vars` file (git-ignored), the confirmation e-mail goes through your real Resend key:
+   ```powershell
+   npx wrangler d1 migrations apply DB --local --env production
+   npx wrangler dev --env production
+   ```
+7. **Test in production** with your test address while `SIGNUP_ENABLED` is `"false"`: sign up, confirm, and check the row with `npx wrangler d1 execute DB --remote --env production --command "select status, lang, created_at, confirmed_at from subscribers"`. Then set `"true"` and deploy.
+
+**Tests.** `node --test --no-warnings 'worker/test/*.test.mjs'` needs Node 22+. It runs the API against a D1 test double on `node:sqlite` with the real migrations. It covers signup to confirmation, expired, invalid and reused tokens, duplicates, rate limits, the switch and the calendar. `test_signup.py` checks the form, the privacy note and the publish checks. With `jsdom` installed, it also drives the form in all three languages. The workflow runs the Worker tests before every deployment.
 
 ## Run the pilot
 

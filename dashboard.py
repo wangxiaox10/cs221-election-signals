@@ -14,6 +14,8 @@ import json
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
+import signup
+
 MAX_SERIES = 8          # categorical palette has 8 slots; the rest fold into "Other"
 TREND_SERIES = 6
 
@@ -145,7 +147,7 @@ def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_
             "demo": bool(meta.get("demo"))}
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", title).replace("__POLL_REFERENCE__", render_poll_reference(meta))
-            .replace("__DATA__", payload))
+            .replace("__SIGNUP__", signup.render_card()).replace("__DATA__", payload))
 
 
 HIST_JS = r'''// ---------------------------------------------------------------- historical backtests (saved aggregates)
@@ -270,7 +272,7 @@ select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--bor
 .pos{color:var(--neg)}.neg{color:var(--pos)}
 @media (max-width:520px){.viz-root{padding:12px}.grid2{grid-template-columns:1fr}}
 </style></head>
-<body><div class="viz-root"><div class="wrap" id="shell"></div><div class="wrap" id="app" role="tabpanel" aria-labelledby="tab-live"></div><div class="wrap" id="hist" role="tabpanel" aria-labelledby="tab-hist" hidden></div><div class="wrap" id="static-cards">__POLL_REFERENCE__</div><div class="tip" id="tip"></div></div>
+<body><div class="viz-root"><div class="wrap" id="shell"></div><div class="wrap" id="app" role="tabpanel" aria-labelledby="tab-live"></div><div class="wrap" id="hist" role="tabpanel" aria-labelledby="tab-hist" hidden></div><div class="wrap" id="static-cards">__POLL_REFERENCE__</div><div class="wrap" id="signup-wrap">__SIGNUP__</div><div class="tip" id="tip"></div></div>
 <script>
 const ALL = __DATA__;
 let CURRENT_DRAW = null;
