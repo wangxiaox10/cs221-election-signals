@@ -285,6 +285,19 @@ python test_polls.py
 
 `polls_2022.json` is the reference for the final week before the 10 April 2022 first round (10 institutes).
 
+
+**Snapshots as of a past date (#17).** For a snapshot "as of T", use `--as-of T` instead of `--before`. Only polls that were already published by T count, so a poll fielded before T but published after T can't leak in. When a poll became public is decided in this order:
+1. the `published` column, when the CSV has one;
+2. the date in the Commission des sondages notice link, when the file name ends with one (`…-le-6-avril.pdf`, `…-30-novembre.pdf`, `…-le-08-04.pdf`; ambiguous names are ignored);
+3. otherwise, fieldwork end plus `--publication-lag` days (default 1).
+
+A publication date earlier than fieldwork end can't be right, so it's ignored and step 3 applies. A snapshot also never uses a poll whose fieldwork ends after T, even if its publication date says otherwise.
+
+`_method` records the rule and how many polls had a known publication date. `bloc_polls.py` applies the same rule to its time-point snapshots. `--before` keeps the older fieldwork-end rule, which is right for the final reference before the silence, when every poll fielded by Friday is out by Friday night.
+
+```powershell
+python polls.py --nsppolls --round 1 --as-of 2022-03-10 --out polls_2022_T-1m.json
+```
 ## Backtest on the 2022 first round
 
 `backtest_2022.py` checks whether YouTube signals add anything to polls, using the official results of 10 April 2022 as ground truth.
