@@ -105,11 +105,18 @@ def publication_from_link(link: str, end: date) -> date | None:
     return pub if end <= pub <= end + timedelta(days=MAX_PUBLICATION_DELAY) else None
 
 
+def consistent_publication(published: date | None, end: date) -> date | None:
+    """A source's publication date, or None when it can't be right: a poll can't be published
+    before its fieldwork ends, so such a date is treated as unknown (PR #45 review)."""
+    return published if published is not None and published >= end else None
+
+
 def known_on(p: Poll, lag_days: int = 1) -> date:
-    """The first day a poll could be read: its publication date, else fieldwork end + lag_days."""
+    """The first day a poll could be read: its publication date, else fieldwork end + lag_days.
+    A publication date before fieldwork end is inconsistent and ignored, so the lag applies."""
     if lag_days < 0:
         raise ValueError("lag_days must be >= 0")
-    return p.published or (p.end + timedelta(days=lag_days))
+    return consistent_publication(p.published, p.end) or (p.end + timedelta(days=lag_days))
 
 
 def _round(value) -> int | None:
@@ -142,7 +149,8 @@ def load_nsppolls(source: str = NSPPOLLS_URL) -> list[Poll]:
                     sample=float(h.get("sous_echantillon") or p.get("echantillon") or 0),
                     round=rnd, hypothesis=h.get("hypothese"), shares=shares,
                     rolling=bool(p.get("rolling")), link=p.get("lien") or "",
-                    published=date.fromisoformat(pub[:10]) if pub else publication_from_link(p.get("lien") or "", end)))
+                    published=(consistent_publication(date.fromisoformat(pub[:10]), end) if pub
+                               else publication_from_link(p.get("lien") or "", end))))
     return polls
 
 
@@ -162,8 +170,8 @@ def load_csv(path: str) -> list[Poll]:
                 end = date.fromisoformat(row["fieldwork_end"])
                 groups[key] = Poll(
                     id=row["poll_id"], institute=row["institute"], end=end,
-                    published=(date.fromisoformat(row["published"]) if row.get("published")
-                               else publication_from_link(row.get("link", ""), end)),
+                    published=(consistent_publication(date.fromisoformat(row["published"]), end)
+                               if row.get("published") else publication_from_link(row.get("link", ""), end)),
                     start=date.fromisoformat(row["fieldwork_start"]) if row.get("fieldwork_start") else None,
                     sample=float(row.get("sample") or 0), round=_round(row.get("round", "1")),
                     hypothesis=row.get("hypothesis") or None, shares={},

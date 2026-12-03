@@ -270,6 +270,35 @@ def test_bloc_snapshots_use_publication_dates():
     assert snap["polls"][0]["published"] == "2022-03-11" and "(1 of 1 polls)" in snap["method"]
 
 
+def test_inconsistent_publication_dates_and_late_fieldwork_are_excluded():
+    e = elections.get("pres2022")
+    shares = {"Emmanuel Macron": 30, "Marine Le Pen": 20, "Jean-Luc Mélenchon": 15}
+    # the reviewer's case: marked published on the 1st, fieldwork ending on the 4th
+    p = _poll("bad", "Ifop", shares, end=date(2022, 3, 4))
+    p.published = date(2022, 3, 1)
+    assert known_on(p, 1) == date(2022, 3, 5)                         # ignored: fieldwork end + lag
+    assert not bloc_polls.known(p, date(2022, 3, 2), 1)
+    assert bloc_polls.bloc_average([p], e, date(2022, 3, 2), lag_days=1) is None
+    # even with a consistent publication date, fieldwork ending after the snapshot is excluded
+    q = _poll("q", "Elabe", shares, end=date(2022, 3, 4))
+    q.published = date(2022, 3, 4)
+    good = _poll("ok", "BVA", shares, end=date(2022, 2, 28))
+    good.published = date(2022, 3, 1)
+    snap = bloc_polls.bloc_average([p, q, good], e, date(2022, 3, 2), lag_days=1)
+    assert [x["id"] for x in snap["polls"]] == ["ok"]
+    # by the 5th all three are fielded and readable (bad via fieldwork end + lag)
+    later = bloc_polls.bloc_average([p, q, good], e, date(2022, 3, 5), lag_days=1)
+    assert sorted(x["id"] for x in later["polls"]) == ["bad", "ok", "q"]
+    # the poll snapshot (select) too: the inconsistent date doesn't make it known early
+    assert [x.id for x in select([p, good], 1, as_of=date(2022, 3, 2), lag_days=1)] == ["ok"]
+    # loaders drop an inconsistent explicit date (the notice-link parser already rejects them)
+    rows = ["poll_id,institute,fieldwork_start,fieldwork_end,sample,rolling,round,hypothesis,candidate,pct,link,published",
+            "b,Ifop,2022-03-02,2022-03-04,1000,0,1,,A,60,,2022-03-01", "b,Ifop,2022-03-02,2022-03-04,1000,0,1,,B,40,,2022-03-01",
+            "g,BVA,2022-03-02,2022-03-04,1000,0,1,,A,55,,2022-03-04", "g,BVA,2022-03-02,2022-03-04,1000,0,1,,B,45,,2022-03-04"]
+    loaded = {x.id: x for x in load_csv(_write("\n".join(rows) + "\n", ".csv"))}
+    assert loaded["b"].published is None and loaded["g"].published == date(2022, 3, 4)
+
+
 if __name__ == "__main__":
     test_select_and_aggregate()
     test_all_waves_keeps_rolling()
@@ -283,4 +312,5 @@ if __name__ == "__main__":
     test_snapshot_as_of_only_uses_polls_known_then()
     test_csv_published_column_and_cli_as_of()
     test_bloc_snapshots_use_publication_dates()
+    test_inconsistent_publication_dates_and_late_fieldwork_are_excluded()
     print("all poll tests passed")

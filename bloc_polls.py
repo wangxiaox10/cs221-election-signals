@@ -82,7 +82,8 @@ def bloc_average(polls: list[Poll], election: el.Election, as_of: date, window_d
     since = as_of - timedelta(days=window_days)
     by_poll: dict[str, list[Poll]] = {}
     for p in polls:
-        if p.round == 1 and known(p, as_of, lag_days) and p.end >= since:
+        # fielded inside the window and by the snapshot day, and published by then
+        if p.round == 1 and since <= p.end <= as_of and known(p, as_of, lag_days):
             by_poll.setdefault(p.id, []).append(p)
     if not by_poll:
         return None
