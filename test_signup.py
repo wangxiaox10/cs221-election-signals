@@ -72,6 +72,9 @@ def test_privacy_note_in_three_languages():
         assert f'<section id="{lang}" lang="{lang}">' in page
     assert "Resend" in page and "Cloudflare D1" in page and "24" in page
     assert "2 May 2027" in page and "2 mai 2027" in page and "2027年5月2日" in page
+    # #28: when data is deleted, from config (project_end + digest.purge_days_after_end)
+    assert "deleted on 1 June 2027, 30 days after" in page and "supprimées le 1 juin 2027" in page
+    assert "2027年6月1日" in page and "7 days after their link expires" in page
     assert not publish.scan("privacy.html", page, {})
 
 

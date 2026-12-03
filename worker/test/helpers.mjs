@@ -1,0 +1,47 @@
+// Shared harness for the Worker tests: a fresh D1 double, a fixed clock, a fake Resend, and helpers
+// to subscribe and confirm through the real handler.
+import { handle } from "../signup.js";
+import { makeD1 } from "./d1.mjs";
+
+export const ORIGIN = "https://election.xiaowang.dev";
+export const ADDR = "Reader.One" + "@" + "example.org";          // split so no address sits in the source as one string
+export const SECRETS = { RESEND_API_KEY: "re_test_key", DIGEST_FROM: "Digest <digest" + "@" + "example.org>",
+  SUBSCRIBER_HASH_KEY: "k".repeat(32), UNSUBSCRIBE_SECRET: "u".repeat(32) };
+
+export function setup({ enabled = "true", now = new Date("2026-12-10T12:00:00Z"), resendOk = true, extraEnv = {} } = {}) {
+  const sent = [], logs = [];
+  const clock = { now };
+  const hooks = {};
+  const DB = makeD1(hooks);
+  const env = { DB, SIGNUP_ENABLED: enabled, ...SECRETS, ...extraEnv,
+    ASSETS: { fetch: async (req) => new Response(`asset ${new URL(req.url).pathname}`) } };
+  const deps = {
+    now: () => clock.now,
+    fetch: async (url, init) => {
+      sent.push({ url, init, body: JSON.parse(init.body) });
+      return new Response("{}", { status: resendOk ? 200 : 500 });
+    },
+  };
+  const origError = console.error;
+  console.error = (...a) => logs.push(a.join(" "));
+  const call = async (path, { method = "GET", body, headers = {} } = {}) => {
+    try {
+      return await handle(new Request(ORIGIN + path, { method, body, headers }), env, deps);
+    } finally { /* keep console patched for the whole test */ }
+  };
+  const subscribe = (fields, { ip = "203.0.113.7", json = true, origin = ORIGIN } = {}) => call("/api/subscribe", {
+    method: "POST", body: JSON.stringify({ lang: "en", ...fields }),
+    headers: { "Content-Type": "application/json", Accept: json ? "application/json" : "text/html",
+      "CF-Connecting-IP": ip, ...(origin ? { Origin: origin } : {}) },
+  });
+  const row = () => DB.raw.prepare("SELECT * FROM subscribers").get();
+  const tokenFrom = (mail) => new URL(mail.body.text.match(/https?:\/\/\S+\/api\/confirm\?\S+/)[0]).searchParams.get("token");
+  const confirmPost = (token, lang = "en") => call("/api/confirm", { method: "POST",
+    body: new URLSearchParams({ token, lang }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: ORIGIN } });
+  const restore = () => { console.error = origError; };
+  return { env, sent, logs, clock, DB, hooks, call, subscribe, row, tokenFrom, confirmPost, restore };
+}
+
+export const later = (d, ms) => new Date(d.getTime() + ms);
+export const HOUR = 3600 * 1000;

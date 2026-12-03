@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import html as _html
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -167,11 +167,14 @@ def render_privacy(cfg: dict | None = None, copy: dict | None = None) -> str:
     from publish import load_config
     cfg, copy = cfg or load_config(), copy or load_copy()
     end_local = calendar(cfg)["end_local"]
+    keep = cfg.get("digest", {})
+    purge_after, pending_days = keep.get("purge_days_after_end", 30), keep.get("purge_unconfirmed_after_days", 7)
+    purge_local = end_local + timedelta(days=purge_after)
     nav = " · ".join(f'<a href="#{l}" lang="{l}">{_html.escape(v["name"])}</a>' for l, v in copy["languages"].items())
     sections = []
     for lang in copy["languages"]:
         end = fmt_date(end_local, lang)
-        paras = "".join(f"<p>{_html.escape(t(copy, k, lang, end=end))}</p>"
+        paras = "".join(f"<p>{_html.escape(t(copy, k, lang, end=end, purge=fmt_date(purge_local, lang), purge_after=purge_after, pending_days=pending_days))}</p>"
                         for k in ("privacy.what", "privacy.why", "privacy.where", "privacy.unconfirmed", "privacy.rights"))
         sections.append(f'<section id="{lang}" lang="{lang}"><h1>{_html.escape(t(copy, "privacy.title", lang))}</h1>{paras}'
                         f'<p><a href="/?lang={lang}">{_html.escape(t(copy, "page.back", lang))}</a></p></section>')

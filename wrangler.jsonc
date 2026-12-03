@@ -8,7 +8,8 @@
 //   npx wrangler deploy --env production   # https://election.xiaowang.dev
 //
 // Secrets (npx wrangler secret put NAME --env production): RESEND_API_KEY, DIGEST_FROM,
-// SUBSCRIBER_HASH_KEY, and optionally DIGEST_REPLY_TO and SIGNUP_TEST_ADDRESSES. See README.
+// SUBSCRIBER_HASH_KEY, UNSUBSCRIBE_SECRET, and optionally DIGEST_REPLY_TO and
+// SIGNUP_TEST_ADDRESSES. See README.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "election-dashboard",
@@ -30,6 +31,9 @@
       // Public signup switch, independent of the weekly send (#30). Keep "false" until signup,
       // confirmation, test delivery and unsubscribe are verified with SIGNUP_TEST_ADDRESSES.
       "vars": { "SIGNUP_ENABLED": "false" },
+      // #28: daily purge of expired unconfirmed rows, and of every subscriber row once
+      // project_end + digest.purge_days_after_end (site/config.json) has passed
+      "triggers": { "crons": ["23 3 * * *"] },
       "d1_databases": [
         {
           "binding": "DB",

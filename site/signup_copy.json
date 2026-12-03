@@ -201,9 +201,44 @@
       "zh-CN": "如果您从未确认，在确认邮件之后不会再发送任何内容。"
     },
     "privacy.rights": {
-      "en": "Every digest has an unsubscribe link. To have your data deleted or to ask a question, reply to any e-mail from the digest. The digest stops, and subscriber data is deleted, after the project ends.",
-      "fr": "Chaque résumé contient un lien de désinscription. Pour faire supprimer vos données ou poser une question, répondez à n'importe quel e-mail du résumé. Le résumé s'arrête, et les données des abonnés sont supprimées, après la fin du projet.",
-      "zh-CN": "每封摘要都包含退订链接。如需删除您的数据或提出问题，请直接回复摘要的任意一封邮件。项目结束后，摘要将停止，订阅者数据也将被删除。"
+      "en": "Every digest has a one-click unsubscribe link. Unsubscribing deletes your address straight away; only a one-way hash and the date are kept, until the final deletion. Unconfirmed addresses are deleted {pending_days} days after their link expires. All subscriber data is deleted on {purge}, {purge_after} days after the project ends. For any other request, reply to any e-mail from the digest.",
+      "fr": "Chaque résumé contient un lien de désinscription en un clic. La désinscription supprime votre adresse immédiatement ; seules une empreinte irréversible et la date sont conservées, jusqu'à la suppression finale. Les adresses non confirmées sont supprimées {pending_days} jours après l'expiration de leur lien. Toutes les données des abonnés sont supprimées le {purge}, {purge_after} jours après la fin du projet. Pour toute autre demande, répondez à n'importe quel e-mail du résumé.",
+      "zh-CN": "每封摘要都包含一键退订链接。退订后，您的邮箱地址会被立即删除；在最终删除之前，仅保留一个不可逆的哈希值和日期。未确认的地址会在其链接过期 {pending_days} 天后删除。所有订阅者数据将于{purge}（项目结束 {purge_after} 天后）删除。如有其他请求，请直接回复摘要的任意一封邮件。"
+    },
+    "page.unsub_title": {
+      "en": "Unsubscribe from the weekly digest",
+      "fr": "Se désinscrire du résumé hebdomadaire",
+      "zh-CN": "退订每周摘要"
+    },
+    "page.unsub_body": {
+      "en": "Press the button to stop receiving the digest. Your address will be deleted straight away.",
+      "fr": "Appuyez sur le bouton pour ne plus recevoir le résumé. Votre adresse sera supprimée immédiatement.",
+      "zh-CN": "点击按钮即可停止接收摘要。您的邮箱地址将被立即删除。"
+    },
+    "page.unsub_button": {
+      "en": "Unsubscribe me",
+      "fr": "Me désinscrire",
+      "zh-CN": "退订"
+    },
+    "page.unsubscribed_title": {
+      "en": "You're unsubscribed",
+      "fr": "Vous êtes désinscrit·e",
+      "zh-CN": "您已退订"
+    },
+    "page.unsubscribed_body": {
+      "en": "You won't receive the digest any more, and your address has been deleted. You can sign up again at any time from the dashboard.",
+      "fr": "Vous ne recevrez plus le résumé et votre adresse a été supprimée. Vous pouvez vous réinscrire à tout moment depuis le tableau de bord.",
+      "zh-CN": "您将不再收到摘要，您的邮箱地址已被删除。您可以随时在仪表板上重新订阅。"
+    },
+    "page.unsub_invalid_body": {
+      "en": "This unsubscribe link is incomplete or doesn't match a current subscription. If you have signed up again since, use the link in the latest digest you received.",
+      "fr": "Ce lien de désinscription est incomplet ou ne correspond à aucune inscription en cours. Si vous vous êtes réinscrit·e depuis, utilisez le lien du dernier résumé reçu.",
+      "zh-CN": "该退订链接不完整，或与当前的订阅不符。如果您之后重新订阅过，请使用最近一期摘要中的链接。"
+    },
+    "page.unsub_expired_body": {
+      "en": "The project has ended and all subscriber data has been deleted: there is nothing left to unsubscribe.",
+      "fr": "Le projet est terminé et toutes les données des abonnés ont été supprimées : il n'y a plus rien à désinscrire.",
+      "zh-CN": "项目已结束，所有订阅者数据均已删除：无需再退订。"
     }
   }
 }

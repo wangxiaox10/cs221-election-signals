@@ -1,0 +1,167 @@
+// Tests for unsubscribe, deletion and the purge (#28): node --test worker/
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import worker from "../index.js";
+import { purge, purgeDate, unsubscribeHeaders, unsubscribeToken, unsubscribeUrl } from "../unsubscribe.js";
+import { projectEnd } from "../calendar.js";
+import config from "../../site/config.json" with { type: "json" };
+import { setup, later, HOUR, ORIGIN, ADDR, SECRETS } from "./helpers.mjs";
+
+const DAY = 24 * HOUR;
+
+// A confirmed subscriber and their unsubscribe token.
+async function confirmed(s, email = ADDR, opts = {}) {
+  await s.subscribe({ email, lang: opts.lang || "en" }, { ip: opts.ip || "203.0.113.7" });
+  const mail = s.sent[s.sent.length - 1];
+  assert.equal((await s.confirmPost(s.tokenFrom(mail))).status, 200);
+  const row = s.DB.raw.prepare("SELECT * FROM subscribers WHERE email = ?").get(email.toLowerCase());
+  return { row, token: await unsubscribeToken(SECRETS.UNSUBSCRIBE_SECRET, row) };
+}
+
+const post = (s, token, { oneClick = false, origin } = {}) => s.call(
+  oneClick ? `/api/unsubscribe?t=${token}` : "/api/unsubscribe", {
+    method: "POST",
+    body: oneClick ? "List-Unsubscribe=One-Click" : new URLSearchParams({ t: token, lang: "en" }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...(origin ? { Origin: origin } : {}) },
+  });
+
+test("a valid token unsubscribes and deletes the address; a second time is a no-op", async () => {
+  const s = setup();
+  try {
+    const { row, token } = await confirmed(s);
+    // GET only shows the button
+    const g = await s.call(`/api/unsubscribe?t=${token}&lang=en`);
+    assert.equal(g.status, 200);
+    const html = await g.text();
+    assert.match(html, /<form method="post" action="\/api\/unsubscribe">/);
+    assert.equal(g.headers.get("Referrer-Policy"), "no-referrer");
+    assert.equal(s.row().status, "confirmed");
+
+    s.clock.now = later(s.clock.now, DAY);
+    const r = await post(s, token);
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), /You&#39;re unsubscribed/);
+    const after = s.row();
+    assert.equal(after.status, "unsubscribed");
+    assert.equal(after.email, "");                                   // the address is gone
+    assert.equal(after.email_hash, row.email_hash);                  // only the hash and dates stay
+    assert.equal(after.unsubscribed_at, s.clock.now.toISOString());
+    assert.equal(after.confirmed_at, null);
+    assert.ok(!JSON.stringify(after).toLowerCase().includes(ADDR.toLowerCase()));
+
+    s.clock.now = later(s.clock.now, HOUR);
+    const again = await post(s, token);
+    assert.equal(again.status, 200);
+    assert.equal(s.row().unsubscribed_at, after.unsubscribed_at);    // idempotent
+    assert.match(await (await s.call(`/api/unsubscribe?t=${token}`)).text(), /unsubscribed/);
+  } finally { s.restore(); }
+});
+
+test("RFC 8058 one-click POST from the mail provider", async () => {
+  const s = setup();
+  try {
+    const { token } = await confirmed(s, ADDR, { lang: "fr" });
+    const url = unsubscribeUrl(ORIGIN, token, "fr");
+    assert.deepEqual(unsubscribeHeaders(url), {
+      "List-Unsubscribe": `<${ORIGIN}/api/unsubscribe?t=${token}&lang=fr>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    });
+    const r = await post(s, token, { oneClick: true, origin: "https://mail.provider.example" });
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get("Content-Type"), /text\/plain/);
+    assert.equal(s.row().status, "unsubscribed");
+    // pages use the subscriber's language when the link doesn't say
+    const g = await s.call(`/api/unsubscribe?t=${token}`);
+    assert.match(await g.text(), /Vous êtes désinscrit·e/);
+  } finally { s.restore(); }
+});
+
+test("tampered, foreign, malformed and expired tokens are rejected", async () => {
+  const s = setup();
+  try {
+    const { token } = await confirmed(s);
+    const other = await confirmed(s, "second" + "@" + "example.org", { ip: "198.51.100.3" });
+    const [id, sig] = token.split(".");
+    const flipped = sig.slice(0, -1) + (sig.endsWith("0") ? "1" : "0");
+    const bad = [`${id}.${flipped}`, `${other.row.id}.${sig}`, `${id}.${sig.slice(0, 40)}`, "nonsense", "",
+      `${id}.${sig.toUpperCase()}`, `999.${sig}`];
+    for (const tk of bad) {
+      for (const r of [await s.call(`/api/unsubscribe?t=${encodeURIComponent(tk)}&lang=en`), await post(s, tk)]) {
+        assert.equal(r.status, 400, tk);
+        assert.match(await r.text(), /doesn&#39;t match a current subscription/);
+      }
+    }
+    assert.equal(s.DB.raw.prepare("SELECT COUNT(*) n FROM subscribers WHERE status = 'confirmed'").get().n, 2);
+    // signed with another secret
+    const forged = await unsubscribeToken("x".repeat(32), other.row);
+    assert.equal((await post(s, forged)).status, 400);
+
+    s.clock.now = purgeDate();                                       // after the purge date: expired
+    const r = await post(s, token);
+    assert.equal(r.status, 410);
+    assert.match(await r.text(), /nothing left to unsubscribe/);
+    const oc = await post(s, token, { oneClick: true });
+    assert.equal(oc.status, 410);
+  } finally { s.restore(); }
+});
+
+test("an old unsubscribe link can't end a later subscription", async () => {
+  const s = setup();
+  try {
+    const first = await confirmed(s);
+    assert.equal((await post(s, first.token)).status, 200);
+    s.clock.now = later(s.clock.now, 2 * DAY);
+    const second = await confirmed(s);                               // signs up again
+    assert.equal(second.row.id, first.row.id);
+    assert.notEqual(second.row.created_at, first.row.created_at);
+    assert.equal(second.row.unsubscribed_at, null);
+    assert.equal(second.row.email, ADDR.toLowerCase());
+    assert.equal((await post(s, first.token)).status, 400);         // old link: no longer valid
+    assert.equal(s.row().status, "confirmed");
+    assert.equal((await post(s, second.token)).status, 200);
+    assert.equal(s.row().status, "unsubscribed");
+  } finally { s.restore(); }
+});
+
+test("the purge deletes stale pending rows, then everything after the configured date", async () => {
+  const end = projectEnd(config);
+  assert.equal(purgeDate().getTime() - end.getTime(), config.digest.purge_days_after_end * DAY);
+  assert.equal(purgeDate().toISOString(), "2027-06-01T18:00:00.000Z");
+  const s = setup({ now: new Date("2027-03-01T12:00:00Z") });
+  try {
+    await confirmed(s, "kept" + "@" + "example.org");
+    const gone = await confirmed(s, "left" + "@" + "example.org", { ip: "198.51.100.4" });
+    await post(s, gone.token);
+    await s.subscribe({ email: "stale" + "@" + "example.org" }, { ip: "198.51.100.5" });  // never confirmed
+    s.clock.now = later(s.clock.now, 2 * DAY + 7 * DAY - HOUR);
+    await s.subscribe({ email: "fresh" + "@" + "example.org" }, { ip: "198.51.100.6" });
+    const statuses = () => s.DB.raw.prepare("SELECT status, email FROM subscribers ORDER BY id").all()
+      .map((r) => `${r.status}:${r.email.split("@")[0]}`);
+
+    // link expired 7 days ago minus an hour: not yet
+    assert.deepEqual((await purge(s.env, s.clock.now)).deleted.unconfirmed, 0);
+    s.clock.now = later(s.clock.now, 2 * HOUR);
+    const r = await purge(s.env, s.clock.now);
+    assert.deepEqual(r, { final: false, deleted: { unconfirmed: 1, rate_limits: r.deleted.rate_limits } });
+    assert.deepEqual(statuses(), ["confirmed:kept", "unsubscribed:", "pending:fresh"]);
+
+    // just before the purge date nothing else goes; at the date, everything does
+    // (by then "fresh" has been unconfirmed for weeks too, so only it goes)
+    assert.equal((await purge(s.env, new Date(purgeDate() - 1))).final, false);
+    assert.deepEqual(statuses(), ["confirmed:kept", "unsubscribed:"]);
+    const fin = await purge(s.env, purgeDate());
+    assert.equal(fin.final, true);
+    assert.equal(fin.deleted.subscribers, 2);
+    assert.equal(s.DB.raw.prepare("SELECT COUNT(*) n FROM subscribers").get().n, 0);
+    assert.equal(s.DB.raw.prepare("SELECT COUNT(*) n FROM rate_limits").get().n, 0);
+    assert.ok(!JSON.stringify(fin).includes("@"));
+
+    // the Worker's Cron Trigger runs the same purge
+    await s.subscribe({ email: "late" + "@" + "example.org" });       // closed after the end: nothing stored
+    const logs = [];
+    const log = console.log;
+    console.log = (...a) => logs.push(a.join(" "));
+    try { await worker.scheduled({ scheduledTime: purgeDate().getTime() + DAY }, s.env); } finally { console.log = log; }
+    assert.match(logs.join("\n"), /^purge: \{"final":true/);
+  } finally { s.restore(); }
+});
