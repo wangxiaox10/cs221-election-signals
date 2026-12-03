@@ -150,6 +150,14 @@ export async function readForm(request) {
   const len = Number(request.headers.get("Content-Length") || 0);
   if (len > MAX_BODY) return null;
   const type = request.headers.get("Content-Type") || "";
+  if (type.includes("multipart/form-data")) {
+    // RFC 8058 allows the one-click body as multipart/form-data too; text fields only
+    if (!len) return null;                         // an unsized multipart body isn't read
+    try {
+      const fd = await request.formData();
+      return Object.fromEntries([...fd].filter(([, v]) => typeof v === "string" && v.length <= MAX_BODY));
+    } catch { return null; }
+  }
   const raw = await request.text();
   if (raw.length > MAX_BODY) return null;
   if (type.includes("application/json")) {

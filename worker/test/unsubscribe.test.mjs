@@ -76,6 +76,26 @@ test("RFC 8058 one-click POST from the mail provider", async () => {
   } finally { s.restore(); }
 });
 
+test("RFC 8058 one-click also works as multipart/form-data", async () => {
+  const s = setup();
+  try {
+    const { token } = await confirmed(s);
+    const fd = new FormData();
+    fd.append("List-Unsubscribe", "One-Click");
+    const body = new Response(fd);                   // serialise as the provider would, with its boundary
+    const bytes = await body.arrayBuffer();
+    const r = await s.call(`/api/unsubscribe?t=${token}`, {
+      method: "POST", body: bytes,
+      headers: { "Content-Type": body.headers.get("Content-Type"), "Content-Length": String(bytes.byteLength),
+                 Origin: "https://mail.provider.example" },
+    });
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get("Content-Type"), /text\/plain/);     // recognised as one-click
+    assert.equal(await r.text(), "unsubscribed\n");
+    assert.equal(s.row().status, "unsubscribed");
+  } finally { s.restore(); }
+});
+
 test("tampered, foreign, malformed and expired tokens are rejected", async () => {
   const s = setup();
   try {
