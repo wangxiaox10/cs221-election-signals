@@ -6,8 +6,17 @@ any value below starts a new rule version; calls already logged keep the version
 
 **Rule version:** `trend-rule-v1`
 
+The values the code uses are in the block below; `trend_rule.py` reads them, and nothing else in the
+code defines a threshold. The prose and the block must agree (a test checks).
+
+```json trend-rule
+{"version": "trend-rule-v1", "tau_youtube": 0.03, "min_expressed": 20, "tau_poll": 1.0,
+ "prior_strength": 20, "prior_share": 0.5}
+```
+
 ## The call (YouTube side)
 - **Inputs:** two **consecutive complete** weeks in `history/stance_weekly.jsonl`, for the 2027 roster and the lexicon classifier. A complete week was collected after it ended and verified to have no collection gaps (#32). Weeks marked `incomplete` (collection gaps), `dates_only` (unverified) or `partial` never feed a call. A call never spans a missing or incomplete week.
+- **Shrunk support share:** (supportive + 20 × 0.5) / (supportive + critical + 20), a fixed prior of strength **20** at **0.5**, so a small sample can't make a false move.
 - **Signal:** per candidate, Δ = shrunk support share (latest week) − shrunk support share (week before).
 - **Call:**
   - **up** if Δ ≥ +0.03 (3 points of support share);
@@ -32,7 +41,9 @@ any value below starts a new rule version; calls already logged keep the version
 
 ## Baselines, scored on exactly the same (call, candidate) pairs
 - **Stable:** always predict no change.
-- **Poll momentum:** predict the direction of the same firm's previous move (the previous poll against the one before it, same line-up). A pair without an earlier move has no momentum call and counts as a miss for that baseline.
+- **Poll momentum:** predict the direction of the target firm's latest move **already published when the call was made**: its two latest polls with the same line-up whose publication date (or fieldwork end + 1 day, `polls.known_on`) is on or before the call's day. A pair without such a move has no momentum call and counts as a miss for that baseline.
+
+_Amended before the 2022 replay (#33) was run and before any live call was scored: momentum now only uses polls published by the call's time, so the baseline can't see a move nobody knew of yet. The thresholds moved into the block above unchanged._
 
 ## Retrospective check (not part of the live record)
 - **What:** the dashboard also applies the same rule to every stored pair of consecutive complete weeks and scores them against later polls. These calls are computed after the fact, from weeks collected later, so they're shown separately and labelled "calculé après coup". Only the live record counts as a test.

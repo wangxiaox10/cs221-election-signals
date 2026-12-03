@@ -22,7 +22,7 @@ Only complete weeks (collected after they ended, verified gap-free) feed the ran
 Incomplete weeks (collection gaps), dates_only and partial ones never do, and a call always compares
 two consecutive complete weeks.
 
-The rule (thresholds, poll matching, baselines) is fixed in TREND_RULE.md; RULE below must match it.
+The rule (thresholds, poll matching, baselines) is fixed in TREND_RULE.md; RULE is read from it.
 
     python trends.py predict        # after each collection: log the calls of a newly frozen week
     python trends.py show           # print this week's calls and the track record
@@ -45,7 +45,9 @@ PREDICTIONS = os.path.join(ROOT, "history", "predictions.jsonl")
 PUBLICATIONS = os.path.join(ROOT, "history", "publications.jsonl")
 POLLS_CSV = os.path.join(ROOT, "polls_2027.csv")
 
-RULE = {"version": "trend-rule-v1", "tau_youtube": 0.03, "min_expressed": 20, "tau_poll": 1.0}
+import trend_rule
+
+RULE = trend_rule.load()                          # thresholds come only from TREND_RULE.md
 WINDOW_WEEKS = {"7": 1, "14": 2, "30": 4}         # dashboard lookback → number of complete weeks
 
 
@@ -297,6 +299,15 @@ def poll_target(polls: list, public_at: datetime) -> tuple | None:
     return None
 
 
+def momentum_pair(polls: list, poll, call_day: date) -> tuple | None:
+    """The target firm's latest move already published on `call_day`: its two latest polls with the
+    same line-up known by then (polls.known_on: publication date, else fieldwork end + 1 day)."""
+    import polls as pl
+    known = sorted((p for p in polls if p.institute == poll.institute and pl.lineup(p) == pl.lineup(poll)
+                    and pl.known_on(p) <= call_day), key=lambda p: (p.start, p.end, p.id))
+    return (known[-1], known[-2]) if len(known) >= 2 else None
+
+
 def score(call_rows: list[dict], made_at: datetime, polls: list, rule: dict = RULE,
           public_at: datetime | None = None) -> dict:
     """Score one set of calls against the first poll that starts after the calls were public
@@ -306,7 +317,8 @@ def score(call_rows: list[dict], made_at: datetime, polls: list, rule: dict = RU
         return {"status": "pending", "made_at": _z(made_at), "rows": [
             {"candidate": r["candidate"], "call": r["call"], "delta": r.get("delta")} for r in call_rows]}
     nxt, prev = t
-    before_prev = _comparable(polls, prev, prev.start)
+    import trend_history as th
+    mp = momentum_pair(polls, nxt, (public_at or made_at).astimezone(th.PARIS).date())
     rows = []
     for r in call_rows:
         c = r["candidate"]
@@ -315,9 +327,9 @@ def score(call_rows: list[dict], made_at: datetime, polls: list, rule: dict = RU
             pd = round(nxt.shares[c] - prev.shares[c], 2)
             row.update(poll_delta=pd, poll_move=direction(pd, rule["tau_poll"]), poll_now=nxt.shares[c],
                        poll_before=prev.shares[c])
-            mom = None
-            if before_prev is not None and c in before_prev.shares:
-                mom = direction(prev.shares[c] - before_prev.shares[c], rule["tau_poll"])
+            mom = None                                     # momentum: only a move published by the call's day
+            if mp is not None and c in mp[0].shares and c in mp[1].shares:
+                mom = direction(mp[0].shares[c] - mp[1].shares[c], rule["tau_poll"])
             row["momentum_call"] = mom
             if r["call"] != "insufficient":
                 row.update(scored=True, hit=r["call"] == row["poll_move"], stable_hit=row["poll_move"] == "stable",
@@ -331,6 +343,7 @@ def score(call_rows: list[dict], made_at: datetime, polls: list, rule: dict = RU
                      "hypothesis": nxt.hypothesis, "link": nxt.link},
             "previous_poll": {"id": prev.id, "start": prev.start.isoformat(), "end": prev.end.isoformat(),
                               "hypothesis": prev.hypothesis},
+            "momentum_polls": [p.id for p in mp] if mp else None,
             "rows": rows}
 
 
