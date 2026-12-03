@@ -24,6 +24,7 @@ label_me.csv
 # pipeline run folders (dashboards, summaries and collected data)
 runs/
 site/public/
+site/digest/
 .wrangler/
 node_modules/
 

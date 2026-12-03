@@ -157,6 +157,43 @@ Visitors can sign up for a weekly e-mail digest from the card at the bottom of t
 
 **Tests.** `node --test --no-warnings 'worker/test/*.test.mjs'` needs Node 22+. It runs the API against a D1 test double on `node:sqlite` with the real migrations. It covers signup to confirmation, expired, invalid and reused tokens, duplicates, rate limits, the switch and the calendar. `test_signup.py` checks the form, the privacy note and the publish checks. With `jsdom` installed, it also drives the form in all three languages. The workflow runs the Worker tests before every deployment.
 
+### Weekly digest edition (#29)
+
+After each publication that is `ready`, the workflow runs `digest.py`. It turns the run into one e-mail edition per digest language: `site/digest/edition.<lang>.html` and `.txt` for `en`, `fr` and `zh-CN`, plus `edition.json`. Subscribers get the language they chose at signup (#27). The sender (#30) delivers the editions; nothing is e-mailed yet.
+
+```powershell
+python digest.py --summary runs/latest/summary.json --release site/public/release.json `
+  --previous https://election.xiaowang.dev/digest/edition.json --out site/digest
+```
+
+**What an edition contains**
+- the data window and a link to the dashboard in the reader's language;
+- an "experimental estimate" label;
+- the ranking with its 90 % intervals: attention, or unique commenters when the dashboard is built from the stored weekly totals (#34), as the summary's `ranking_metric` says;
+- the comment-support rank, when stance ran;
+- polls that are new since the last edition;
+- coverage notes: incomplete channels, candidates without videos, partial or uncollected windows, skipped steps.
+
+**Week-on-week changes.** Each edition shows what changed in rank and share since the previous one. Share moves under 0.5 point read as "steady". `edition_id` is the data snapshot date, so rerunning a week gives the same id and the same comparison: `edition.json` keeps the data it was compared against.
+
+**Where the previous edition comes from.** The workflow publishes `edition.json` (aggregates only) at `/digest/edition.json` next to the dashboard. Next week's edition reads it from there. If it's missing or unreadable, the edition is labelled the first one.
+
+**Election phase and poll rounds:**
+- The phase comes from the edition's **publication time** (`published_at` in `release.json`, Paris time), not from the data cutoff. A digest published after the first round reads it as held, even if its data ends before the vote.
+- Each poll is listed under the heading of **its own round**: new first-round polls, new run-off polls, or historical once that round is held. Rounds are never mixed under one heading.
+- A poll counts as a run-off only when its source says `round: 2`. `polls.py` now writes each poll's round. A poll with no stated round goes under its own heading.
+
+**Summary contract:** the digest reads any `summary.json` that states:
+- `ranking_metric`: `attention` (the default) or `commenters`;
+- `ranking_window`: the `start` and `end` the ranking covers;
+- `ranking`: rows with `ci90`.
+
+Changes are only shown against a previous edition with the same metric. Without `poll_reference` there's no polls section. Every edition says its figures are calculated by the project and are not from YouTube.
+
+**When no edition is built.** No digest is produced when the run failed, or when `publish.py` returned paused, archived or invalid. Exit codes follow `publish.py`: 0 written, 1 invalid or leak, 3 paused, 4 archived.
+
+**Safety.** The HTML uses inline styles only: no images, scripts, remote CSS or fonts. The unsubscribe and privacy links are `{{UNSUBSCRIBE_URL}}` and `{{PRIVACY_URL}}` placeholders, which the sender fills per recipient. Every file goes through `publish.py`'s leak scan (API keys, secret values, comment text, commenter ids, e-mail addresses). A digest problem never blocks the dashboard deploy; the job summary reports it.
+
 ## Run the pilot
 
 1. Enable YouTube Data API v3 in a Google Cloud project and create an API key.
