@@ -1,4 +1,5 @@
-# Collect weekly stance totals into history/stance_weekly.jsonl (#32).
+# Collect weekly stance totals into history/stance_weekly.jsonl (#32), and log the direction calls
+# of the week that has just ended to history/predictions.jsonl (#34, TREND_RULE.md).
 #
 # Daily: refreshes the current week (Monday to now, marked partial). On Monday it first collects the
 # week that just ended and freezes it; frozen weeks are never collected again while they are kept.
@@ -7,8 +8,10 @@
 # Retention (README, "Data retention"): the weekly aggregates are treated like other stored YouTube
 # API data, kept at most 30 days (Developer Policies III.E.4). The file is restored from the previous
 # run's artifact, each week's lines are removed 4 weeks (28 days) after their data was collected, and
-# it is saved again as an artifact that expires after 2 days (trend_history.ARTIFACT_DAYS). Nothing is committed,
-# and no comments, commenter ids or video data leave the runner.
+# it is saved again as an artifact that expires after 2 days (trend_history.ARTIFACT_DAYS). The calls
+# log travels in the same artifact, and each call is removed 4 weeks after it was made. Nothing is
+# committed, and no comments, commenter ids or video data leave the runner. A successful run
+# triggers the Dashboard workflow.
 #
 # Needs YOUTUBE_API_KEY in the "production" environment.
 name: Stance trends
@@ -63,6 +66,16 @@ jobs:
           else
             echo "no stance history artifact: starting a new history"
           fi
+          # first-publication times recorded by Dashboard deploys since the last collection
+          pub_run=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=call-publications&per_page=100" |
+            jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+              and (.workflow_run.head_repository_id | tostring) == $repo)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$pub_run" ]; then
+            gh run download "$pub_run" --repo "$GITHUB_REPOSITORY" --name call-publications --dir "$RUNNER_TEMP/pub" || true
+          fi
+          python trends.py publications --merge "$RUNNER_TEMP/pub/publications.jsonl"
 
       - name: Collect this week (and any finished week not yet frozen)
         env:
@@ -75,10 +88,16 @@ jobs:
             python trend_history.py collect
           fi
 
-      - name: Keep the history for the next run
+      - name: Log the calls of the week that just ended (once; calls older than 4 weeks are removed)
+        run: python trends.py predict
+
+      - name: Keep the history and the calls for the next run
         uses: actions/upload-artifact@v4
         with:
           name: stance-history
-          path: history/stance_weekly.jsonl
+          path: |
+            history/stance_weekly.jsonl
+            history/predictions.jsonl
+            history/publications.jsonl
           retention-days: 2
           if-no-files-found: error

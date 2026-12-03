@@ -1,0 +1,244 @@
+{
+  "_comment": "Digest signup copy (#27), shared by the Worker (worker/index.js) and the dashboard form and privacy page (signup.py). Every message exists in en, fr and zh-CN with the same {placeholders}. Never put an e-mail address here: publish.py's leak scan rejects it.",
+  "languages": {
+    "en": {
+      "name": "English",
+      "date_locale": "en-GB"
+    },
+    "fr": {
+      "name": "français",
+      "date_locale": "fr-FR"
+    },
+    "zh-CN": {
+      "name": "简体中文",
+      "date_locale": "zh-CN"
+    }
+  },
+  "messages": {
+    "form.title": {
+      "en": "Weekly digest by e-mail",
+      "fr": "Résumé hebdomadaire par e-mail",
+      "zh-CN": "每周电子邮件摘要"
+    },
+    "form.lead": {
+      "en": "One e-mail a week with the dashboard's main changes, until the end of the project on {end}. You confirm your address first, and you can unsubscribe at any time.",
+      "fr": "Un e-mail par semaine avec les principaux changements du tableau de bord, jusqu'à la fin du projet le {end}. Vous confirmez d'abord votre adresse, et vous pouvez vous désinscrire à tout moment.",
+      "zh-CN": "每周一封邮件，介绍仪表板的主要变化，直到项目于{end}结束。您需要先确认邮箱地址，并可随时退订。"
+    },
+    "form.language": {
+      "en": "The digest will be written in {language}, the language of this page. Switch the page language to choose another one.",
+      "fr": "Le résumé sera rédigé en {language}, la langue de cette page. Changez la langue de la page pour en choisir une autre.",
+      "zh-CN": "摘要将使用{language}（即本页面的语言）撰写。如需其他语言，请切换页面语言。"
+    },
+    "form.email_label": {
+      "en": "E-mail address",
+      "fr": "Adresse e-mail",
+      "zh-CN": "电子邮箱地址"
+    },
+    "form.submit": {
+      "en": "Subscribe",
+      "fr": "S'inscrire",
+      "zh-CN": "订阅"
+    },
+    "form.sending": {
+      "en": "Sending…",
+      "fr": "Envoi…",
+      "zh-CN": "正在发送…"
+    },
+    "form.stored": {
+      "en": "What we store: your address, the digest language, and the dates you signed up and confirmed. Nothing else, and no tracking in the e-mails.",
+      "fr": "Ce que nous conservons : votre adresse, la langue du résumé et les dates d'inscription et de confirmation. Rien d'autre, et aucun pistage dans les e-mails.",
+      "zh-CN": "我们保存的内容：您的邮箱地址、摘要语言以及订阅和确认的日期。不保存其他任何信息，邮件中也没有追踪。"
+    },
+    "form.privacy_link": {
+      "en": "Privacy note",
+      "fr": "Note de confidentialité",
+      "zh-CN": "隐私说明"
+    },
+    "form.ok": {
+      "en": "Thank you. If this address isn't subscribed yet, a confirmation link is on its way. It is valid for {hours} hours; check your spam folder if you don't see it.",
+      "fr": "Merci. Si cette adresse n'est pas encore inscrite, un lien de confirmation est en route. Il est valable {hours} heures ; vérifiez vos indésirables si vous ne le voyez pas.",
+      "zh-CN": "谢谢。如果该地址尚未订阅，确认链接正在发送中，有效期为 {hours} 小时；如未收到，请检查垃圾邮件文件夹。"
+    },
+    "form.err_invalid_email": {
+      "en": "This doesn't look like a valid e-mail address.",
+      "fr": "Cette adresse e-mail ne semble pas valide.",
+      "zh-CN": "该电子邮箱地址似乎无效。"
+    },
+    "form.err_rate_limited": {
+      "en": "Too many attempts. Please try again later.",
+      "fr": "Trop de tentatives. Réessayez plus tard.",
+      "zh-CN": "尝试次数过多，请稍后再试。"
+    },
+    "form.err_closed_blackout": {
+      "en": "Signup is paused during the election silence period ({round}). It reopens on {until}.",
+      "fr": "Les inscriptions sont suspendues pendant la période de silence électoral ({round}). Elles rouvrent le {until}.",
+      "zh-CN": "选举静默期（{round}）内暂停订阅，将于{until}重新开放。"
+    },
+    "form.err_closed_ended": {
+      "en": "Signup is closed: the project ended on {end}.",
+      "fr": "Les inscriptions sont closes : le projet s'est terminé le {end}.",
+      "zh-CN": "订阅已关闭：项目已于{end}结束。"
+    },
+    "form.err_disabled": {
+      "en": "Signup isn't open yet. Please come back soon.",
+      "fr": "Les inscriptions ne sont pas encore ouvertes. Revenez bientôt.",
+      "zh-CN": "订阅尚未开放，请稍后再来。"
+    },
+    "form.err_send_failed": {
+      "en": "We couldn't send the confirmation e-mail. Please try again in a few minutes.",
+      "fr": "L'e-mail de confirmation n'a pas pu être envoyé. Réessayez dans quelques minutes.",
+      "zh-CN": "无法发送确认邮件，请几分钟后再试。"
+    },
+    "form.err_server": {
+      "en": "Something went wrong on our side. Please try again later.",
+      "fr": "Une erreur s'est produite de notre côté. Réessayez plus tard.",
+      "zh-CN": "我们这边出了问题，请稍后再试。"
+    },
+    "form.err_network": {
+      "en": "The signup service can't be reached. Check your connection and try again.",
+      "fr": "Le service d'inscription est injoignable. Vérifiez votre connexion et réessayez.",
+      "zh-CN": "无法连接订阅服务，请检查网络后重试。"
+    },
+    "page.back": {
+      "en": "Back to the dashboard",
+      "fr": "Retour au tableau de bord",
+      "zh-CN": "返回仪表板"
+    },
+    "page.signup_again": {
+      "en": "Sign up again on the dashboard",
+      "fr": "Se réinscrire depuis le tableau de bord",
+      "zh-CN": "在仪表板上重新订阅"
+    },
+    "page.confirm_title": {
+      "en": "Confirm your subscription",
+      "fr": "Confirmez votre inscription",
+      "zh-CN": "确认订阅"
+    },
+    "page.confirm_body": {
+      "en": "Press the button to start receiving the weekly digest until {end}.",
+      "fr": "Appuyez sur le bouton pour recevoir le résumé hebdomadaire jusqu'au {end}.",
+      "zh-CN": "点击按钮，即可在{end}之前每周收到摘要。"
+    },
+    "page.confirm_button": {
+      "en": "Confirm my subscription",
+      "fr": "Confirmer mon inscription",
+      "zh-CN": "确认我的订阅"
+    },
+    "page.confirmed_title": {
+      "en": "Subscription confirmed",
+      "fr": "Inscription confirmée",
+      "zh-CN": "订阅已确认"
+    },
+    "page.confirmed_body": {
+      "en": "You will receive the weekly digest until {end}. Every e-mail has an unsubscribe link.",
+      "fr": "Vous recevrez le résumé hebdomadaire jusqu'au {end}. Chaque e-mail contient un lien de désinscription.",
+      "zh-CN": "您将在{end}之前每周收到摘要。每封邮件都包含退订链接。"
+    },
+    "page.invalid_title": {
+      "en": "This link isn't valid",
+      "fr": "Ce lien n'est pas valide",
+      "zh-CN": "此链接无效"
+    },
+    "page.invalid_body": {
+      "en": "The link is incomplete or has already been used. If you already confirmed, you're subscribed and there's nothing else to do.",
+      "fr": "Le lien est incomplet ou a déjà été utilisé. Si vous avez déjà confirmé, vous êtes inscrit et il n'y a rien d'autre à faire.",
+      "zh-CN": "该链接不完整或已被使用。如果您已确认，则已成功订阅，无需其他操作。"
+    },
+    "page.expired_title": {
+      "en": "This link has expired",
+      "fr": "Ce lien a expiré",
+      "zh-CN": "此链接已过期"
+    },
+    "page.expired_body": {
+      "en": "Confirmation links are valid for {hours} hours. Sign up again to get a new one.",
+      "fr": "Les liens de confirmation sont valables {hours} heures. Réinscrivez-vous pour en recevoir un nouveau.",
+      "zh-CN": "确认链接的有效期为 {hours} 小时。请重新订阅以获取新链接。"
+    },
+    "page.closed_title": {
+      "en": "Signup is closed",
+      "fr": "Inscriptions closes",
+      "zh-CN": "订阅已关闭"
+    },
+    "page.result_title": {
+      "en": "Weekly digest",
+      "fr": "Résumé hebdomadaire",
+      "zh-CN": "每周摘要"
+    },
+    "email.subject": {
+      "en": "Confirm your subscription to the French election digest",
+      "fr": "Confirmez votre inscription au résumé de la présidentielle",
+      "zh-CN": "请确认订阅法国总统选举摘要"
+    },
+    "email.body": {
+      "en": "Hello,\n\nSomeone, hopefully you, asked to receive the weekly digest of the French presidential election dashboard ({site}) at this address, in English, until {end}.\n\nTo confirm, open this link within {hours} hours:\n{link}\n\nIf you didn't ask for this, ignore this e-mail: nothing will be sent and the address will not be kept as a subscriber.",
+      "fr": "Bonjour,\n\nQuelqu'un, sans doute vous, a demandé à recevoir à cette adresse le résumé hebdomadaire du tableau de bord de la présidentielle ({site}), en français, jusqu'au {end}.\n\nPour confirmer, ouvrez ce lien dans les {hours} heures :\n{link}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : rien ne vous sera envoyé et l'adresse ne sera pas inscrite.",
+      "zh-CN": "您好：\n\n有人（希望是您本人）申请以此地址接收法国总统选举仪表板（{site}）的每周中文摘要，直到{end}。\n\n如需确认，请在 {hours} 小时内打开以下链接：\n{link}\n\n如果这不是您的申请，请忽略本邮件：我们不会向您发送任何内容，该地址也不会被登记为订阅者。"
+    },
+    "privacy.title": {
+      "en": "Privacy note: weekly digest",
+      "fr": "Note de confidentialité : résumé hebdomadaire",
+      "zh-CN": "隐私说明：每周摘要"
+    },
+    "privacy.what": {
+      "en": "If you sign up for the weekly digest, we store your e-mail address, the language you chose, your status (waiting for confirmation, confirmed or unsubscribed) and the dates of those steps. Confirmation links are stored only as a one-way hash.",
+      "fr": "Si vous vous inscrivez au résumé hebdomadaire, nous conservons votre adresse e-mail, la langue choisie, votre statut (en attente de confirmation, confirmé ou désinscrit) et les dates de ces étapes. Les liens de confirmation ne sont conservés que sous forme d'empreinte irréversible.",
+      "zh-CN": "如果您订阅每周摘要，我们会保存您的电子邮箱地址、所选语言、您的状态（待确认、已确认或已退订）以及这些步骤的日期。确认链接仅以不可逆的哈希形式保存。"
+    },
+    "privacy.why": {
+      "en": "The address is used only to send the confirmation e-mail and then one digest a week until {end}. It is never shared, sold or used for anything else, and the e-mails contain no tracking pixels or tracked links.",
+      "fr": "L'adresse sert uniquement à envoyer l'e-mail de confirmation puis un résumé par semaine jusqu'au {end}. Elle n'est jamais partagée, vendue ni utilisée à d'autres fins, et les e-mails ne contiennent ni pixel ni lien de pistage.",
+      "zh-CN": "该地址仅用于发送确认邮件，以及在{end}之前每周发送一封摘要。它绝不会被共享、出售或用于其他用途，邮件中也不含追踪像素或追踪链接。"
+    },
+    "privacy.where": {
+      "en": "Subscriptions are kept in a private Cloudflare D1 database. E-mails are sent through Resend, which receives the address only to deliver them. Your IP address is not stored: a keyed hash of it is kept for at most 24 hours to limit abuse.",
+      "fr": "Les inscriptions sont conservées dans une base Cloudflare D1 privée. Les e-mails sont envoyés via Resend, qui ne reçoit l'adresse que pour les distribuer. Votre adresse IP n'est pas conservée : une empreinte à clé en est gardée 24 heures au plus pour limiter les abus.",
+      "zh-CN": "订阅信息保存在私有的 Cloudflare D1 数据库中。邮件通过 Resend 发送，Resend 仅为投递而接收地址。我们不保存您的 IP 地址：仅保留其带密钥的哈希值最多 24 小时，用于防止滥用。"
+    },
+    "privacy.unconfirmed": {
+      "en": "If you never confirm, nothing is sent after the confirmation e-mail.",
+      "fr": "Si vous ne confirmez jamais, rien n'est envoyé après l'e-mail de confirmation.",
+      "zh-CN": "如果您从未确认，在确认邮件之后不会再发送任何内容。"
+    },
+    "privacy.rights": {
+      "en": "Every digest has a one-click unsubscribe link. Unsubscribing deletes your address straight away; only a one-way hash and the date are kept, until the final deletion. Unconfirmed addresses are deleted {pending_days} days after their link expires. All subscriber data is deleted on {purge}, {purge_after} days after the project ends. For any other request, reply to any e-mail from the digest.",
+      "fr": "Chaque résumé contient un lien de désinscription en un clic. La désinscription supprime votre adresse immédiatement ; seules une empreinte irréversible et la date sont conservées, jusqu'à la suppression finale. Les adresses non confirmées sont supprimées {pending_days} jours après l'expiration de leur lien. Toutes les données des abonnés sont supprimées le {purge}, {purge_after} jours après la fin du projet. Pour toute autre demande, répondez à n'importe quel e-mail du résumé.",
+      "zh-CN": "每封摘要都包含一键退订链接。退订后，您的邮箱地址会被立即删除；在最终删除之前，仅保留一个不可逆的哈希值和日期。未确认的地址会在其链接过期 {pending_days} 天后删除。所有订阅者数据将于{purge}（项目结束 {purge_after} 天后）删除。如有其他请求，请直接回复摘要的任意一封邮件。"
+    },
+    "page.unsub_title": {
+      "en": "Unsubscribe from the weekly digest",
+      "fr": "Se désinscrire du résumé hebdomadaire",
+      "zh-CN": "退订每周摘要"
+    },
+    "page.unsub_body": {
+      "en": "Press the button to stop receiving the digest. Your address will be deleted straight away.",
+      "fr": "Appuyez sur le bouton pour ne plus recevoir le résumé. Votre adresse sera supprimée immédiatement.",
+      "zh-CN": "点击按钮即可停止接收摘要。您的邮箱地址将被立即删除。"
+    },
+    "page.unsub_button": {
+      "en": "Unsubscribe me",
+      "fr": "Me désinscrire",
+      "zh-CN": "退订"
+    },
+    "page.unsubscribed_title": {
+      "en": "You're unsubscribed",
+      "fr": "Vous êtes désinscrit·e",
+      "zh-CN": "您已退订"
+    },
+    "page.unsubscribed_body": {
+      "en": "You won't receive the digest any more, and your address has been deleted. You can sign up again at any time from the dashboard.",
+      "fr": "Vous ne recevrez plus le résumé et votre adresse a été supprimée. Vous pouvez vous réinscrire à tout moment depuis le tableau de bord.",
+      "zh-CN": "您将不再收到摘要，您的邮箱地址已被删除。您可以随时在仪表板上重新订阅。"
+    },
+    "page.unsub_invalid_body": {
+      "en": "This unsubscribe link is incomplete or doesn't match a current subscription. If you have signed up again since, use the link in the latest digest you received.",
+      "fr": "Ce lien de désinscription est incomplet ou ne correspond à aucune inscription en cours. Si vous vous êtes réinscrit·e depuis, utilisez le lien du dernier résumé reçu.",
+      "zh-CN": "该退订链接不完整，或与当前的订阅不符。如果您之后重新订阅过，请使用最近一期摘要中的链接。"
+    },
+    "page.unsub_expired_body": {
+      "en": "The project has ended and all subscriber data has been deleted: there is nothing left to unsubscribe.",
+      "fr": "Le projet est terminé et toutes les données des abonnés ont été supprimées : il n'y a plus rien à désinscrire.",
+      "zh-CN": "项目已结束，所有订阅者数据均已删除：无需再退订。"
+    }
+  }
+}

@@ -53,12 +53,22 @@ def _assemble(run, now=datetime(2026, 12, 2, 16, tzinfo=PARIS), env=None):
 def test_ready_site_has_only_the_approved_files():
     info, out = _assemble(run_dir())
     assert info["status"] == "ready"
-    assert sorted(p.name for p in out.iterdir()) == ["404.html", "_headers", "index.html", "release.json"]
+    assert sorted(p.name for p in out.iterdir()) == ["404.html", "_headers", "index.html", "privacy.html", "release.json"]
     rel = json.loads((out / "release.json").read_text(encoding="utf-8"))
     assert rel["data_cutoff"] and rel["data_cutoff"].endswith("Z") and rel["windows"]["30"] in ("complete", "partial")
     assert "exploratoire" in rel["labels"]["score"]
     headers = (out / "_headers").read_text(encoding="utf-8")
     assert "Content-Security-Policy: default-src 'none'" in headers and "frame-ancestors 'none'" in headers
+    csp = headers.split("Content-Security-Policy: ", 1)[1].splitlines()[0]
+    directives = dict((d.split()[0], d.split()[1:]) for d in csp.split("; "))
+    # #27: the form may post and fetch only to this origin; nothing third-party can load
+    assert directives["form-action"] == ["'self'"] and directives["connect-src"] == ["'self'"]
+    assert directives["default-src"] == ["'none'"] and directives["img-src"] == ["data:"]
+    assert not any(v.startswith(("http", "*")) or v == "https:" for vals in directives.values() for v in vals), csp
+    html = (out / "index.html").read_text(encoding="utf-8")
+    assert '<form id="signup-form" method="post" action="/api/subscribe">' in html
+    privacy = (out / "privacy.html").read_text(encoding="utf-8")
+    assert all(f'id="{l}"' in privacy for l in ("en", "fr", "zh-CN")) and "Resend" in privacy
     html = (out / "index.html").read_text(encoding="utf-8")
     assert 'id="tab-hist"' in html and 'id="lookback"' in html
     # a stale file from an earlier release is removed, so the directory holds exactly what was approved
@@ -109,8 +119,12 @@ def test_failed_or_incomplete_runs_are_not_published():
     def broken_data(d):
         p = d / "dashboard.html"
         p.write_text(p.read_text(encoding="utf-8").replace("const ALL = {", "const ALL = {{"), encoding="utf-8")
+    def third_party_form(d):
+        p = d / "dashboard.html"
+        p.write_text(p.read_text(encoding="utf-8").replace('action="/api/subscribe"', 'action="https://forms.example/x"'),
+                     encoding="utf-8")
     for edit, msg in ((failed, "status is 'failed'"), (no_tabs, "tab-hist"), (no_summary, "no dashboard.html"),
-                      (broken_data, "can't be read")):
+                      (broken_data, "can't be read"), (third_party_form, "forms may only post")):
         try:
             _assemble(_copy_run(edit))
             raise AssertionError(f"published despite {msg}")
@@ -158,7 +172,14 @@ def test_deploy_config_and_workflow():
     root = Path(publish.__file__).resolve().parent
     raw = (root / "wrangler.jsonc").read_text(encoding="utf-8")
     cfg = json.loads(re.sub(r"^\s*//.*$", "", raw, flags=re.M))
-    assert cfg["assets"]["directory"] == "./site/public" and "main" not in cfg     # static assets only
+    assert cfg["assets"]["directory"] == "./site/public"
+    # #27: the Worker runs only for /api/* and hands the rest to the assets binding
+    assert cfg["main"] == "worker/index.js" and cfg["assets"]["binding"] == "ASSETS"
+    assert cfg["assets"]["run_worker_first"] == ["/api/*"]
+    prod = cfg["env"]["production"]
+    assert [d["binding"] for d in prod["d1_databases"]] == ["DB"]
+    assert prod["vars"]["SIGNUP_ENABLED"] == "false"                    # public signup off by default
+    assert len(prod["triggers"]["crons"]) == 1                          # #28: daily purge
     assert cfg["env"]["production"]["routes"] == [{"pattern": "election.xiaowang.dev", "custom_domain": True}]
     assert set(cfg["env"]) == {"production"}
     assert cfg["env"]["production"]["workers_dev"] is False

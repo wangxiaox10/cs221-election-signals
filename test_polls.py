@@ -50,6 +50,7 @@ def test_select_and_aggregate():
     assert sorted(p.id for p in chosen) == ["elb", "ifop2"]  # latest Ifop wave, no old/2nd-round poll
     assert next(p for p in chosen if p.id == "elb").hypothesis is None
     ref = build_reference(polls, 1, date(2022, 4, 8), 14, 5.0, field)
+    assert ref["_round"] == 1 and {p["round"] for p in ref["_polls"]} == {1}   # each poll says its round (#29)
     # same end date and sample-weighted: Ifop (sample 1600) outweighs Elabe (800)
     assert 26 < ref["Emmanuel Macron"] < 28
     assert "Éric Zemmour" in ref and "Eric Zemmour" not in ref  # renamed to the field's spelling

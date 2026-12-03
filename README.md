@@ -72,14 +72,15 @@ The dashboard opens in **English**. The switch at the top right changes every pa
 
 ## Publishing on Cloudflare (#13)
 
-The public site is **https://election.xiaowang.dev**: a Cloudflare Worker that serves static files only (`wrangler.jsonc`, no Worker code). The apex site at `xiaowang.dev` is untouched. Visitors see both tabs without signing in.
+The public site is **https://election.xiaowang.dev**: a Cloudflare Worker (`wrangler.jsonc`) that serves static files, plus a small API for the weekly digest signup (`worker/`, see below). The apex site at `xiaowang.dev` is untouched. Visitors see both tabs without signing in.
 
-**What gets published.** `publish.py` validates a pipeline run and writes the only four files that go online: `index.html` (the dashboard), `404.html`, `release.json` (status, data cutoff, window states, commit) and `_headers` (a strict Content-Security-Policy and no-referrer).
+**What gets published.** `publish.py` validates a pipeline run and writes the only five files that go online: `index.html` (the dashboard, with the digest signup form), `404.html`, `privacy.html` (the digest privacy note), `release.json` (status, data cutoff, window states, commit) and `_headers` (a strict Content-Security-Policy and no-referrer). The policy allows no third-party request: fetches and form posts may only go to the site itself.
 
 It refuses to publish in these cases, and the last good dashboard stays online:
 - the run failed;
 - the dashboard lacks either tab, the lookback selector or the language switch;
-- the page contains an API key, the value of a secret environment variable, comment text, commenter identifiers or an e-mail address.
+- the page contains an API key, the value of a secret environment variable, comment text, commenter identifiers or an e-mail address;
+- a form posts anywhere other than the site's own `/api/`.
 
 Collected videos, comments, stance labels and `run.log` never leave the runner, and the workflow uploads only `site/public`.
 
@@ -97,7 +98,7 @@ Collected videos, comments, stance labels and `run.log` never leave the runner, 
    python publish.py            # → site/public, prints "ready: …; data cutoff …"
    ```
 3. **Check the build locally.** Run `npx wrangler dev --env production` and check both tabs and the Période selector at the local address Wrangler prints.
-4. **Create a deployment token.** In Cloudflare → My Profile → API Tokens, create a custom token with Account › Workers Scripts › Edit and Zone › Workers Routes › Edit on `xiaowang.dev`. If the custom-domain step fails with an authorisation error, also add Zone › DNS › Edit on that zone.
+4. **Create a deployment token.** In Cloudflare → My Profile → API Tokens, create a custom token with Account › Workers Scripts › Edit, Account › D1 › Edit and Zone › Workers Routes › Edit on `xiaowang.dev`. If the custom-domain step fails with an authorisation error, also add Zone › DNS › Edit on that zone.
 5. **Configure GitHub Actions.** In Settings → Environments, create `production` and add `YOUTUBE_API_KEY`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (Workers & Pages → Account details). Restrict deployments to `main`. Leave required reviewers off for unattended weekly updates.
 6. **Run the first deployment.** After merging to `main`, open Actions → Dashboard → Run workflow and use `main`. The Worker attaches `election.xiaowang.dev` as its custom domain. Verify the dashboard loads over HTTPS and check the cutoff in the run summary.
 7. **Scheduled runs.** The same workflow runs every Monday at 05:23 UTC. A failed run leaves the previous dashboard online.
@@ -105,7 +106,117 @@ Collected videos, comments, stance labels and `run.log` never leave the runner, 
 
 **Rollback** to the last good dashboard. Either list versions with `npx wrangler deployments list --env production` and run `npx wrangler rollback <version-id> --env production`, or download the `site-production-<run>` artifact (kept 90 days) into `site/public` and run `npx wrangler deploy --env production`.
 
-The weekly e-mail digest (D1, Resend, double opt-in) is the second part of #13 and isn't built yet.
+### Weekly digest signup (#27)
+
+Visitors can sign up for a weekly e-mail digest from the card at the bottom of the dashboard. Signup uses double opt-in: the visitor asks, receives a link, and confirms. Unsubscribing and data deletion are described below (#28). Sending the digest (#30) comes later.
+
+**How it works.** `worker/index.js` runs only for `/api/*`; every other path is served from `site/public` as before.
+- `POST /api/subscribe` validates the address and stores it as `pending`. It then sends a confirmation link through Resend. The link is valid for 48 hours.
+- `GET /api/confirm` shows a "Confirm" button, and `POST /api/confirm` sets the row to `confirmed`. The button is there because mail scanners open links on their own, so a single GET can't count as consent.
+- An expired, invalid or already-used link shows a page with a way to sign up again.
+
+**Privacy and abuse protections.**
+- **Neutral replies.** A pending address gets at most one new link per hour. A confirmed address gets the same reply as a new one, so the form can't be used to find out who is subscribed.
+- **Rate limits.** A D1 counter allows 10 attempts per IP per hour and 5 per address per day. IPs are stored only as keyed hashes, and those are deleted after 24 hours.
+- **Hashes only.** Tokens are stored only as SHA-256 hashes, and addresses are looked up by an HMAC.
+- **Clean logs.** Errors are logged as codes, never with addresses.
+
+**Calendar.** Signup is closed during each blackout window and after `project_end`. Both come from `site/config.json`, which the Worker bundles. The form says signup is closed (it reads the same calendar from the page), and the API returns `410`.
+
+**Languages.** The form follows the page language (`<html lang>`), with copy in English, French and Simplified Chinese from `site/signup_copy.json`. That file is shared by the Worker and `signup.py`. The digest is sent in the language chosen at signup, and the form says which one that is.
+
+**Switch.** `SIGNUP_ENABLED` in `wrangler.jsonc` is the public switch, and it ships as `"false"`. While it is off, only the addresses in the `SIGNUP_TEST_ADDRESSES` secret can sign up. Others are told signup isn't open yet. The weekly send (#30) gets its own switch. Turn public signup on only after signup, confirmation, test delivery and unsubscribe have been checked with a test address.
+
+**Setup** (once, before merging this into `main`, because the weekly deployment needs the database):
+
+1. **Create the database** and put its id in `wrangler.jsonc` (`env.production.d1_databases[0].database_id`, replacing `REPLACE_WITH_D1_DATABASE_ID`). The id isn't a secret.
+   ```powershell
+   npx wrangler d1 create election-digest
+   ```
+2. **Apply the migrations.** The workflow also does this before each deploy.
+   ```powershell
+   npx wrangler d1 migrations apply DB --remote --env production
+   ```
+3. **Set up Resend.** Verify a sending domain (for example a subdomain of `xiaowang.dev`) and create an API key with sending access only.
+4. **Set the Worker secrets.** They live in Cloudflare and never pass through GitHub Actions or the repository:
+   ```powershell
+   npx wrangler secret put RESEND_API_KEY --env production
+   npx wrangler secret put DIGEST_FROM --env production          # Display Name <sender on the verified domain>
+   npx wrangler secret put DIGEST_REPLY_TO --env production      # optional, a monitored mailbox: the privacy note says to reply for deletion requests
+   npx wrangler secret put SUBSCRIBER_HASH_KEY --env production  # 32+ random bytes, e.g. python -c "import secrets; print(secrets.token_urlsafe(32))"
+   npx wrangler secret put UNSUBSCRIBE_SECRET --env production   # another 32+ random bytes (#28)
+   npx wrangler secret put SIGNUP_TEST_ADDRESSES --env production  # your test address(es), comma-separated
+   ```
+   Don't change `SUBSCRIBER_HASH_KEY` once people have subscribed. Address lookups depend on it.
+5. **Add the D1 permission** (Account › D1 › Edit) to the GitHub deployment token.
+6. **Test locally.** Apply the migrations to a local database and start the Worker. With test values for the secrets in a `.dev.vars` file (git-ignored), the confirmation e-mail goes through your real Resend key:
+   ```powershell
+   npx wrangler d1 migrations apply DB --local --env production
+   npx wrangler dev --env production
+   ```
+7. **Test in production** with your test address while `SIGNUP_ENABLED` is `"false"`: sign up, confirm, and check the row with `npx wrangler d1 execute DB --remote --env production --command "select status, lang, created_at, confirmed_at from subscribers"`. Then set `"true"` and deploy.
+
+### Unsubscribe and data deletion (#28)
+
+**The unsubscribe link.** Every digest carries a personal link, `/api/unsubscribe?t=…`. The token is `<id>.<HMAC-SHA256>`, signed with the `UNSUBSCRIBE_SECRET` secret over the subscriber id and the date the subscription started. When someone unsubscribes and later signs up again, the start date changes, so a link from the old subscription stops working.
+
+**How unsubscribing works.**
+- Opening the link shows an "Unsubscribe me" button, and pressing it unsubscribes. The button is there because mail scanners open links on their own.
+- Mail clients that support one-click unsubscribe POST to the same URL (RFC 8058). For the sender (#30), `unsubscribeHeaders()` in `worker/unsubscribe.js` gives the `List-Unsubscribe` and `List-Unsubscribe-Post` headers.
+- Unsubscribing deletes the address straight away. Only `email_hash`, the status and the dates stay.
+- Unsubscribing twice is harmless.
+
+**Deletion schedule** (the `digest` section of `site/config.json`). A daily Cron Trigger (`worker/index.js` → `purge()`) deletes:
+- unconfirmed addresses 7 days after their confirmation link expired;
+- every subscriber row, and the rate-limit counters, once `project_end` plus `purge_days_after_end` days has passed. With the current config that's 30 days, so 1 June 2027 at 20:00 Paris time. The first daily run after that is at 03:23 UTC on 2 June.
+
+Valid unsubscribe links keep working for as long as their row exists, including the hours between the purge date and that first run. A link only says the data has been deleted once the purge has actually removed the rows.
+
+The privacy note (`/privacy`, linked from the signup form and every digest) states these dates from the config.
+
+**Manual deletion.** If the Cron Trigger ever can't run, delete the data by hand:
+```powershell
+npx wrangler d1 execute DB --remote --env production --command "DELETE FROM subscribers; DELETE FROM rate_limits"
+```
+
+**Tests.** `node --test --no-warnings 'worker/test/*.test.mjs'` needs Node 22+. It runs the API against a D1 test double on `node:sqlite` with the real migrations. It covers signup to confirmation, expired, invalid and reused tokens, duplicates, rate limits, the switch and the calendar. `test_signup.py` checks the form, the privacy note and the publish checks. With `jsdom` installed, it also drives the form in all three languages. The workflow runs the Worker tests before every deployment.
+
+### Weekly digest edition (#29)
+
+After each publication that is `ready`, the workflow runs `digest.py`. It turns the run into one e-mail edition per digest language: `site/digest/edition.<lang>.html` and `.txt` for `en`, `fr` and `zh-CN`, plus `edition.json`. Subscribers get the language they chose at signup (#27). The sender (#30) delivers the editions; nothing is e-mailed yet.
+
+```powershell
+python digest.py --summary runs/latest/summary.json --release site/public/release.json `
+  --previous https://election.xiaowang.dev/digest/edition.json --out site/digest
+```
+
+**What an edition contains**
+- the data window and a link to the dashboard in the reader's language;
+- an "experimental estimate" label;
+- the ranking with its 90 % intervals: attention, or unique commenters when the dashboard is built from the stored weekly totals (#34), as the summary's `ranking_metric` says;
+- the comment-support rank, when stance ran;
+- polls that are new since the last edition;
+- coverage notes: incomplete channels, candidates without videos, partial or uncollected windows, skipped steps.
+
+**Week-on-week changes.** Each edition shows what changed in rank and share since the previous one. Share moves under 0.5 point read as "steady". `edition_id` is the data snapshot date, so rerunning a week gives the same id and the same comparison: `edition.json` keeps the data it was compared against.
+
+**Where the previous edition comes from.** The workflow publishes `edition.json` (aggregates only) at `/digest/edition.json` next to the dashboard. Next week's edition reads it from there. If it's missing or unreadable, the edition is labelled the first one.
+
+**Election phase and poll rounds:**
+- The phase comes from the edition's **publication time** (`published_at` in `release.json`, Paris time), not from the data cutoff. A digest published after the first round reads it as held, even if its data ends before the vote.
+- Each poll is listed under the heading of **its own round**: new first-round polls, new run-off polls, or historical once that round is held. Rounds are never mixed under one heading.
+- A poll counts as a run-off only when its source says `round: 2`. `polls.py` now writes each poll's round. A poll with no stated round goes under its own heading.
+
+**Summary contract:** the digest reads any `summary.json` that states:
+- `ranking_metric`: `attention` (the default) or `commenters`;
+- `ranking_window`: the `start` and `end` the ranking covers;
+- `ranking`: rows with `ci90`.
+
+Changes are only shown against a previous edition with the same metric. Without `poll_reference` there's no polls section. Every edition says its figures are calculated by the project and are not from YouTube.
+
+**When no edition is built.** No digest is produced when the run failed, or when `publish.py` returned paused, archived or invalid. Exit codes follow `publish.py`: 0 written, 1 invalid or leak, 3 paused, 4 archived.
+
+**Safety.** The HTML uses inline styles only: no images, scripts, remote CSS or fonts. The unsubscribe and privacy links are `{{UNSUBSCRIBE_URL}}` and `{{PRIVACY_URL}}` placeholders, which the sender fills per recipient. Every file goes through `publish.py`'s leak scan (API keys, secret values, comment text, commenter ids, e-mail addresses). A digest problem never blocks the dashboard deploy; the job summary reports it.
 
 ## Run the pilot
 
@@ -309,9 +420,46 @@ The YouTube API Services [Developer Policies](https://developers.google.com/yout
 - Every write removes lines collected 4 weeks (28 days) or more before the current collection (`trend_history.KEEP_DAYS`).
 - The workflow artifact holding the file expires after 2 days (`ARTIFACT_DAYS`, `retention-days: 2`), so no stored copy is older than 30 days.
 - `history/` is git-ignored, and the workflow can't push, so no copy survives in git history.
+- The direction calls (`history/predictions.jsonl`, #34) travel in the same artifact, and each call is removed 4 weeks after it was made.
+- The published page embeds the weekly totals and calls, so the Dashboard workflow keeps each published site as a rollback artifact for 2 days only.
 - If the daily run stops for more than 2 days, the history expires and the next run starts a new one. Collecting a week again then counts as the refresh the terms allow.
 
 **What this means for trends:** a trend spans about the last four finished weeks plus the current one, not the whole campaign. #33 and #34 should plan their charts and direction calls around that window. Any page that shows these numbers needs the "not from YouTube" disclosure (III.E.4.h). Revisit this decision only after a policy review or explicit permission from YouTube.
+
+## Stance trends and direction calls on the dashboard (#34)
+
+The published dashboard is built **only from stored data**, so a deploy never calls the YouTube API. The data is the weekly totals and logged calls in `history/` and the polls in `polls_2027.csv`:
+
+```powershell
+python pipeline.py --from-history          # what the Dashboard workflow publishes
+python trends.py show                       # this week's calls and the track record, in the terminal
+```
+
+The page is in English by default, with French and Simplified Chinese one click away. Its text comes from the shared catalog in `i18n.py`.
+
+**What the "2027 outlook" tab shows in this mode:**
+- **Commenters per candidate:** the ranking by unique commenters over the last 1, 2 or 4 weeks (the *Period* selector), ending at the latest finished week. A commenter counts once per candidate and week. Only **complete** weeks count. A week in the range that was never collected, had collection gaps (`incomplete`) or is unverified (`dates_only`) is left out and named on the page.
+- **Who is going up, who is going down:** each candidate's change in shrunk support share between two **consecutive** complete weeks. It's up or down beyond ±3 points. With fewer than 20 commenters taking a side in either week, the data counts as insufficient. If last week, or the week before, isn't complete, the page says there's no call this week and which week blocks it, and shows the latest consecutive pair. Next to it are small weekly charts per candidate. The current week is shown as provisional, and a week that isn't complete breaks the line.
+- **Our calls vs the latest poll:** each Monday, when the week that just ended and the week before are both complete, `trends.py predict` logs that week's up/down/stable calls to `history/predictions.jsonl`. A call counts as public only from the first successful deploy that shows it: the Dashboard workflow records that time (`history/publications.jsonl`) after the deploy succeeds. Each set of calls is checked against the first poll whose fieldwork **starts after the day it went public** (Paris time). Until then the page says the calls go live with this update, and they can't be scored. It's compared with the same polling firm's previous poll with the same candidates, and a move counts beyond ±1 point. Two baselines are scored on the same calls:
+  - **stable:** nothing moves;
+  - **momentum:** the poll keeps moving the way it last moved.
+- **Retrospective check:** the same rule applied to every stored pair of consecutive complete weeks. It's labelled as computed after the fact and kept apart from the live record, because those calls weren't published in advance.
+- **"Not from YouTube":** the page says these figures are calculated by the project and are not from YouTube (Developer Policies III.E.4.h).
+
+**The rule is fixed in [TREND_RULE.md](TREND_RULE.md):** thresholds, poll matching and baselines. Changing it means a new rule version, and logged calls keep the version they were made with.
+
+**Storage:** the calls log travels with the weekly totals in the `stance-history` workflow artifact and is never committed. Each call is removed 4 weeks after it was made (see "Data retention"), so the live track record covers the last four weeks of calls.
+
+**Workflows:**
+- **Stance trends** merges the latest publication times, collects, runs `trends.py predict`, and saves the artifact.
+- A successful run triggers **Dashboard**. It downloads that run's artifact and any newer publication times, builds with `--from-history`, builds the weekly digest from the same summary, and deploys. After a successful deploy, it records when the calls on the page first went public and saves those times as a `call-publications` artifact (2 days) for the next collection. It also runs daily as a fallback, using the latest artifact.
+- **The digest** (`digest.py`, #29) reads the summary's explicit `ranking_metric` (`commenters` here) and `ranking_window`, so it labels the ranking as commenters and covers the same weeks as the page. Its artifact lives 2 days, like the other copies of the weekly totals.
+
+Neither workflow pushes to the repository. Publishing doesn't use `YOUTUBE_API_KEY`; only the manual 2022 backtest refresh does.
+
+**Order of operations:** run **Stance trends** by hand once with **weeks = 4**, then let the daily schedule run. The first live call is logged on the first Monday when the week that just ended and the week before are both complete. Until then the page says no call has been logged.
+
+The views-based page (attention from video views, calibration, vote estimate) is still built by `python pipeline.py` with a fresh collection, for local analysis.
 
 ## Exploratory YouTube score (attention × support)
 
