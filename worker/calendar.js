@@ -36,6 +36,12 @@ export function blackoutWindows(cfg) {
   });
 }
 
+// When the final round's polls close and its result is out (the end of its blackout window):
+// 2 May 2027 20:00 Paris. No digest is accepted or sent from then on (#30), whatever project_end says.
+export function finalRoundClose(cfg) {
+  return new Date(Math.max(...blackoutWindows(cfg).map((w) => w.end.getTime())));
+}
+
 export function projectEnd(cfg) {
   const [y, m, d] = ymd(cfg.project_end), [h, mi] = hm(cfg.project_end.slice(11, 16) || "00:00");
   return zoned(y, m, d, h, mi, cfg.timezone);

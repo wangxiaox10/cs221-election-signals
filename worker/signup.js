@@ -8,6 +8,8 @@
 //   GET  /api/confirm?token=…      page with a "confirm" button (link scanners only GET)
 //   POST /api/confirm              token: pending → confirmed
 //   GET|POST /api/unsubscribe      ./unsubscribe.js (#28)
+//   POST /api/admin/editions       ./digest.js (#30), bearer DIGEST_ADMIN_TOKEN
+//   POST /api/webhooks/resend      ./digest.js (#30), Svix-signed
 //
 // Bindings and settings (README "Weekly digest signup"):
 //   DB                    D1 database (migrations/)
@@ -25,6 +27,7 @@ import config from "../site/config.json" with { type: "json" };
 import copy from "../site/signup_copy.json" with { type: "json" };
 import { signupState } from "./calendar.js";
 import { handleUnsubscribe } from "./unsubscribe.js";
+import { handleAdmin, handleWebhook } from "./digest.js";
 
 export const TOKEN_TTL_MS = 48 * 3600 * 1000;
 export const RESEND_AFTER_MS = 3600 * 1000;
@@ -315,6 +318,8 @@ export async function handle(request, env, deps = {}) {
       return json(405, { ok: false, code: "method_not_allowed" }, { Allow: "GET, POST" });
     }
     if (pathname === "/api/unsubscribe") return await handleUnsubscribe(request, env, now);
+    if (pathname === "/api/admin/editions") return await handleAdmin(request, env, deps, now);
+    if (pathname === "/api/webhooks/resend") return await handleWebhook(request, env, now);
     if (pathname.startsWith("/api/")) return json(404, { ok: false, code: "not_found" });
   } catch (e) {
     console.error(`api: unhandled ${e && e.name}`);   // no message: it could echo a bound address

@@ -15,6 +15,8 @@
 #   CLOUDFLARE_API_TOKEN   least-privilege token: Account › Workers Scripts › Edit and
 #                          Account › D1 › Edit, plus Zone › Workers Routes › Edit on xiaowang.dev
 #   CLOUDFLARE_ACCOUNT_ID  the account that owns the Worker
+#   DIGEST_ADMIN_TOKEN     same value as the Worker secret: lets this workflow upload the digest
+#                          edition (#30). Addresses stay in Cloudflare; the Worker does the sending.
 #
 # The digest signup Worker's own secrets (RESEND_API_KEY, SUBSCRIBER_HASH_KEY, …) are set once with
 # `wrangler secret put` and never pass through this workflow (README, "Weekly digest signup").
@@ -32,6 +34,11 @@ on:
         description: "Collect and publish the 2022 historical backtest"
         type: boolean
         default: false
+      send:
+        description: "Digest (#30): none, test (DIGEST_TEST_RECIPIENT only) or all subscribers"
+        type: choice
+        options: [none, test, all]
+        default: none
 
 permissions:
   contents: read
@@ -229,6 +236,26 @@ jobs:
           path: history/publications.jsonl
           retention-days: 2
 
+      - name: Send the digest edition
+        id: send
+        # #30: after a successful deploy. Automatic runs (after each collection, and the daily fallback)
+        # upload the edition every time; it is still weekly, because its id is the end of the latest
+        # finished week (#34): the same all week, and the Worker sends each id once ("exists" after
+        # that). A failed Monday is caught up by the next run. Manual runs choose (default none). The
+        # Worker re-checks the calendar (blackout, nothing once the second round's result is out), its
+        # DIGEST_SEND_ENABLED switch and the edition's age, and prints counts only. A refusal is
+        # expected and exits 3.
+        if: steps.deploy.outcome == 'success' && steps.digest.outputs.edition == 'ready' && (github.event_name != 'workflow_dispatch' || inputs.send != 'none')
+        continue-on-error: true
+        env:
+          DIGEST_ADMIN_TOKEN: ${{ secrets.DIGEST_ADMIN_TOKEN }}
+          SEND_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.send || 'all' }}
+        run: |
+          set +e
+          python scripts/upload_edition.py --dir site/digest --mode "$SEND_MODE" --github-output "$GITHUB_OUTPUT"
+          code=$?
+          if [ $code -ne 0 ] && [ $code -ne 3 ]; then exit $code; fi
+          exit 0
       - name: Summary
         if: always()
         env:
@@ -238,5 +265,6 @@ jobs:
           CUTOFF: ${{ steps.publish.outputs.data_cutoff }}
           REASON: ${{ steps.publish.outputs.reason }}
           DIGEST: ${{ steps.digest.outputs.edition_id || steps.digest.outcome || 'skipped' }}
+          SEND: ${{ steps.send.outputs.send || steps.send.outcome || 'skipped' }}
         # reports what happened; exits 1 only when a deploy was attempted and failed
         run: bash scripts/deploy_summary.sh
