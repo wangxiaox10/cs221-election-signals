@@ -31,9 +31,10 @@ Coverage of a week (the "coverage" field)
                 resolved, no channel hit the video cap, and every comment walk serving the week
                 reached its Monday. Frozen. A complete line with 0 commenters is a verified zero.
   * incomplete  the week had ended but the collection had gaps, listed in "gaps"
-                (channels_missing, channels_capped, videos_truncated). Frozen too: a recount would
-                page through even more newer comments, so it can't do better. Trend readers
-                should treat these weeks as unavailable rather than as low counts.
+                (channels_missing, channels_capped, videos_truncated). Daily runs don't recount it;
+                a manual backfill (`--weeks N`) does, and a gap-free recount replaces it (a gappy
+                one doesn't). Trend readers should treat these weeks as unavailable rather than as
+                low counts.
   * dates_only  the week had ended, but the counts came from saved files (`update`) without a
                 collection report, so gaps are unknown. Not frozen; replaced by any later count.
   A week missing from the file was never collected.
@@ -114,7 +115,8 @@ def beta_interval(a: float, b: float, level: float = INTERVAL, draws: int = 4000
     return [round(float(lo), 4), round(float(hi), 4)]
 
 
-SETTLED = ("complete", "incomplete")  # collected after the week ended, with known gaps: frozen
+SETTLED = ("complete", "incomplete")  # collected after the week ended, gaps known: daily runs skip them
+FROZEN = ("complete",)                # verified gap-free: never recounted or replaced
 
 
 def coverage(start: datetime, end: datetime, window_start: datetime, as_of: datetime,
@@ -244,22 +246,25 @@ def read_history(path: str) -> list[dict]:
 
 
 def merge(existing: list[dict], new: list[dict]) -> tuple[list[dict], dict]:
-    """Add `new` weeks. A settled week already in the history (complete or incomplete: collected
-    after it ended, gaps known) is frozen and never replaced; a partial or dates_only one is
-    replaced by any later count of it."""
+    """Add `new` weeks. A complete week already in the history is frozen and never replaced. An
+    incomplete one is replaced only by a complete (gap-free) recount, so a transient gap can be
+    repaired but never traded for another gappy count. A partial or dates_only one is replaced by
+    any later count of it."""
     old = defaultdict(list)
     for line in existing:
         old[_group(line)].append(line)
     incoming = defaultdict(list)
     for line in new:
         incoming[_group(line)].append(line)
-    stats = {"added": 0, "replaced": 0, "frozen": 0}
+    stats = {"added": 0, "replaced": 0, "frozen": 0, "kept_incomplete": 0}
     for g, lines in incoming.items():
         if g not in old:
             stats["added"] += 1
             old[g] = lines
-        elif any(l["coverage"] in SETTLED for l in old[g]):
+        elif any(l["coverage"] in FROZEN for l in old[g]):
             stats["frozen"] += 1
+        elif any(l["coverage"] == "incomplete" for l in old[g]) and not all(l["coverage"] == "complete" for l in lines):
+            stats["kept_incomplete"] += 1
         else:
             stats["replaced"] += 1
             old[g] = lines
@@ -280,8 +285,8 @@ def prune(lines: list[dict], as_of: datetime) -> tuple[list[dict], int]:
     return kept, len(lines) - len(kept)
 
 
-def frozen_weeks(lines: list[dict], roster: str, backend: str) -> set[str]:
-    return {l["week_start"] for l in lines if l["coverage"] in SETTLED and l["roster"] == roster
+def frozen_weeks(lines: list[dict], roster: str, backend: str, states=FROZEN) -> set[str]:
+    return {l["week_start"] for l in lines if l["coverage"] in states and l["roster"] == roster
             and l["backend"] == backend and l["method"] == METHOD}
 
 
@@ -316,21 +321,26 @@ def update(history: str, labels_doc: dict | list, videos: list[dict], *, as_of: 
 
 def weeks_to_collect(history: list[dict], as_of: datetime, weeks_back: int | None, roster: str,
                      backend: str) -> list[datetime]:
-    """Week starts this run collects: the current week, plus finished weeks — the last `weeks_back`
-    of them, or by default every finished week since the newest frozen one (at most
-    MAX_CATCH_UP, so missed daily runs heal themselves; just last week when nothing is frozen yet).
-    Frozen weeks are always skipped."""
+    """Week starts this run collects: the current week, plus finished weeks.
+
+    * manual backfill (`weeks_back`): the last `weeks_back` finished weeks, skipping only complete
+      ones, so incomplete weeks are revisited even when a newer week is complete
+    * default (daily): every finished week since the newest settled one (complete or incomplete),
+      at most MAX_CATCH_UP, so missed runs heal themselves without re-paging incomplete weeks
+      every day; just last week when nothing is settled yet"""
     current = week_start(as_of)
-    frozen = frozen_weeks(history, roster, backend)
+    settled = frozen_weeks(history, roster, backend, SETTLED)
     if weeks_back is not None:
-        back = weeks_back
-    elif frozen:
-        newest = datetime.combine(datetime.fromisoformat(max(frozen)).date(), time(0), tzinfo=PARIS)
-        back = min(max(round((current - newest).days / 7) - 1, 0), MAX_CATCH_UP)
+        back, skip = weeks_back, frozen_weeks(history, roster, backend, FROZEN)
     else:
-        back = 1
+        skip = settled
+        if settled:
+            newest = datetime.combine(datetime.fromisoformat(max(settled)).date(), time(0), tzinfo=PARIS)
+            back = min(max(round((current - newest).days / 7) - 1, 0), MAX_CATCH_UP)
+        else:
+            back = 1
     finished = [week_start(current - timedelta(days=7 * k) + timedelta(hours=12)) for k in range(back, 0, -1)]
-    return [w for w in finished if w.date().isoformat() not in frozen] + [current]
+    return [w for w in finished if w.date().isoformat() not in skip] + [current]
 
 
 def collect(history: str = DEFAULT_HISTORY, *, weeks_back: int | None = None, roster: str = "2027",
@@ -442,7 +452,8 @@ def main(argv=None) -> int:
         return 2
     weeks = ", ".join(f"{w} ({c})" for w, c in res["weeks"]) or "none"
     print(f"weeks: {weeks}; {res['added']} added, {res['replaced']} replaced, "
-          f"{res['frozen']} already frozen, {res['expired']} expired lines dropped → {args.history}", file=sys.stderr)
+          f"{res['frozen']} already frozen, {res['kept_incomplete']} incomplete kept (recount had gaps too), "
+          f"{res['expired']} expired lines dropped → {args.history}", file=sys.stderr)
     return 0
 
 

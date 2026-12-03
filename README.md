@@ -253,7 +253,8 @@ The trend charts and weekly direction calls (#33, #34) need per-candidate suppor
 **Each week is collected once, then frozen.**
 - **Finished weeks:** a week runs Monday 00:00 to Sunday 24:00, Paris time. After it ends, it's collected once and frozen. While it's kept, no run recounts it, so a direction call made from it can't change.
 - **The current week** is collected on every daily run, from Monday 00:00 to now. It's marked *partial* and replaced by each later run, until it's frozen on the Monday after.
-- **Catching up:** by default a run collects only the current week, plus any finished week that isn't frozen yet: last week on Monday, or up to 4 weeks after missed runs.
+- **Catching up:** by default a run collects only the current week, plus any finished week collected since the last run: last week on Monday, or up to 4 weeks after missed runs.
+- **Repairing gaps:** a week collected with gaps (`incomplete`, below) isn't recounted daily. Run a backfill (`--weeks N`) to revisit it: a gap-free recount replaces it.
 
 ```powershell
 python trend_history.py collect --weeks 4    # backfill: the last 4 finished weeks and this week
@@ -268,7 +269,7 @@ The workflow (`.github/workflows/trends.yml`) runs `collect` daily at 04:47 UTC.
 |---|---|---|
 | `partial` | The week was still running at collection time, or the collection began after the week's 7-day video lookback. | No, replaced by every later count |
 | `complete` | The week had ended, and the collection is verified to have no gaps. Every channel resolved, no channel hit the video cap, and every comment walk serving the week reached its Monday. A complete line with 0 commenters is a **verified zero**. | Yes |
-| `incomplete` | The week had ended, but the collection had gaps. `gaps` lists them: `channels_missing`, `channels_capped`, `videos_truncated`. Treat these weeks as unavailable, not as low counts. | Yes: a recount would page through even more newer comments, so it can't do better |
+| `incomplete` | The week had ended, but the collection had gaps. `gaps` lists them: `channels_missing`, `channels_capped`, `videos_truncated`. Treat these weeks as unavailable, not as low counts. | No. Daily runs don't recount it. A manual backfill (`--weeks N`) does, even when a newer week is complete, and a gap-free recount replaces it. A recount with gaps doesn't. |
 | `dates_only` | The week had ended, but the counts came from saved files (`update`) without a collection report, so gaps are unknown. | No |
 
 Every week a run collects gets one line per roster candidate, zeros included. A week missing from the file was never collected, or has expired. A truncated comment walk counts as a gap only for the weeks it didn't reach back to, so a busy video can make an older week incomplete without affecting the current one.

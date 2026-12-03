@@ -178,12 +178,21 @@ def test_complete_weeks_are_frozen_and_the_current_week_is_replaced():
     th.update(path, dict(doc, _backend="nli"), vids, as_of=mon + timedelta(days=8), window_start=win, **wk,
               collection={"channels_missing": ["@bfmtv"]})
     assert {l["backend"] for l in th.read_history(path)} == {"lexicon", "nli"}
-    # an incomplete week is settled too: a later, gap-free recount doesn't replace it
+    # an incomplete week is kept against another gappy, partial or unverified recount ...
     nli = lambda: [l for l in th.read_history(path) if l["backend"] == "nli"]
     before = nli()
     assert before[0]["coverage"] == "incomplete"
+    for recount in (dict(collection={"channels_capped": ["franceinfo"]}), dict(collection=None)):
+        r = th.update(path, dict(doc2, _backend="nli"), vids, as_of=mon + timedelta(days=9), window_start=win,
+                      **wk, **recount)
+        assert r["kept_incomplete"] == 1 and nli() == before
+    # ... but a gap-free recount replaces it, and that complete week is then frozen
     r = th.update(path, dict(doc2, _backend="nli"), vids, as_of=mon + timedelta(days=9), window_start=win, **wk, **ok)
-    assert r["frozen"] == 1 and nli() == before
+    assert r["replaced"] == 1 and {l["coverage"] for l in nli()} == {"complete"}
+    assert next(l for l in nli() if l["candidate"] == "Marine Le Pen")["support"] == 2
+    repaired = nli()
+    r = th.update(path, dict(doc, _backend="nli"), vids, as_of=mon + timedelta(days=10), window_start=win, **wk, **ok)
+    assert r["frozen"] == 1 and nli() == repaired
     assert not [f for f in os.listdir(os.path.dirname(path)) if f.endswith(".tmp")]   # atomic write left nothing
 
 
@@ -231,7 +240,12 @@ def test_which_weeks_a_run_collects():
     assert pick(frozen("2026-09-07")) == ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]  # capped at 4
     assert pick(frozen("2026-11-16"), back=4) == ["2026-11-02", "2026-11-09", "2026-11-23", "2026-11-30"]  # backfill skips frozen
     assert pick([], back=0) == ["2026-11-30"]
-    assert pick(frozen("2026-11-23", cov="incomplete")) == ["2026-11-30"]   # settled with gaps: not recollected
+    assert pick(frozen("2026-11-23", cov="incomplete")) == ["2026-11-30"]   # daily: gaps aren't re-paged every day
+    # a manual backfill revisits incomplete weeks, even when a newer week is complete
+    assert pick(frozen("2026-11-23", cov="incomplete"), back=1) == ["2026-11-23", "2026-11-30"]
+    hist = frozen("2026-11-09", cov="incomplete") + frozen("2026-11-16", "2026-11-23")
+    assert pick(hist) == ["2026-11-30"]
+    assert pick(hist, back=3) == ["2026-11-09", "2026-11-30"]
     assert pick(frozen("2026-11-23", cov="dates_only")) == ["2026-11-23", "2026-11-30"]   # unverified: collected
     # another backend's frozen weeks don't count
     other = [dict(l, backend="nli") for l in frozen("2026-11-23")]
@@ -347,6 +361,13 @@ def test_cli_update_and_collect_end_to_end():
         saved_channels, rr.CHANNELS = rr.CHANNELS, {h: e for h, e in rr.CHANNELS.items() if "franceinfo" in h}
         try:
             with redirect_stderr(io.StringIO()): r = th.collect(hist, as_of=monday, log=quiet)
+            # the reviewer's case: a daily run leaves the incomplete week alone, a gap-free backfill repairs it
+            with redirect_stderr(io.StringIO()): d1 = th.collect(gap_hist, as_of=monday + timedelta(hours=1), log=quiet)
+            assert this_week not in [w for w, _ in d1["weeks"]]
+            with redirect_stderr(io.StringIO()): b1 = th.collect(gap_hist, weeks_back=1, as_of=monday + timedelta(hours=2), log=quiet)
+            assert b1["weeks"][0] == (this_week, "complete") and b1["replaced"] >= 1
+            fixed = next(l for l in th.read_history(gap_hist) if l["candidate"] == "Marine Le Pen" and l["week_start"] == this_week)
+            assert fixed["coverage"] == "complete" and fixed["gaps"] == [] and fixed["commenters"] == 2
         finally:
             rr.CHANNELS = saved_channels
         assert r["weeks"][0] == (this_week, "complete") and le_pen()["coverage"] == "complete"
