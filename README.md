@@ -478,7 +478,7 @@ The YouTube API Services [Developer Policies](https://developers.google.com/yout
 
 ## Stance trends and direction calls on the dashboard (#34)
 
-The published dashboard is built **only from stored data**. The Stance trends workflow collects a rolling 30-day outlook and saves its chart data in `history/outlook.json` alongside the weekly totals and logged calls. Only chart data approved for the public page is saved for the outlook. The dashboard build makes no YouTube API calls. Run Stance trends before the first deploy with this layout to create the outlook snapshot.
+The published dashboard is built **only from stored data**. The Stance trends workflow saves the weekly totals and logged calls before collecting the rolling 30-day outlook. It uploads only the public outlook chart data in a separate two-day artifact. If that refresh fails, the Dashboard workflow can use the latest unexpired outlook without losing weekly history. With no saved outlook, the current site stays online. Run Stance trends before the first deploy with this layout to create the outlook snapshot.
 
 ```powershell
 python pipeline.py --from-history          # what the Dashboard workflow publishes
