@@ -97,11 +97,31 @@ export function json(status, body, extra = {}) {
 export const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 export function page(status, lang, title, body, extra = {}) {
-  const html = `<!doctype html><html lang="${lang}"><meta charset="utf-8">
+  const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title>
-<body style="font-family:system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:0 1rem;line-height:1.5">
-<h1 style="font-size:1.4rem">${escHtml(title)}</h1>${body}
-<p><a href="/?lang=${lang}">${escHtml(t("page.back", lang))}</a></p></body></html>`;
+<style>
+  :root{color-scheme:light;--bg:#f9f9f9;--card:#fff;--text:#191919;--muted:#525252;
+    --line:#dedede;--accent:#155bb5;--on-accent:#fff}
+  @media(prefers-color-scheme:dark){
+    :root{color-scheme:dark;--bg:#0b0b0b;--card:#191919;--text:#efefef;--muted:#bbb;
+      --line:#383838;--accent:#8dbdff;--on-accent:#102347}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:clamp(1rem,6vw,4rem) 1rem;background:var(--bg);color:var(--text);
+    font:1rem/1.6 system-ui,sans-serif}
+  main{max-width:34rem;margin:auto;padding:clamp(1.25rem,5vw,2.5rem);background:var(--card);
+    border:1px solid var(--line);border-radius:1rem}
+  h1{margin:0 0 .75rem;font-size:clamp(1.5rem,5vw,2rem);line-height:1.2}
+  p{margin:0 0 1rem;color:var(--muted)}
+  form{margin:1.25rem 0 0}
+  button{font:inherit;font-weight:600;min-height:44px;padding:.65rem 1rem;border:0;border-radius:.5rem;
+    background:var(--accent);color:var(--on-accent);cursor:pointer}
+  a{color:var(--accent);text-underline-offset:.2em}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+  footer{margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--line)}
+</style></head>
+<body><main><h1>${escHtml(title)}</h1>${body}
+<footer><a href="/?lang=${lang}">${escHtml(t("page.back", lang))}</a></footer></main></body></html>`;
   return new Response(html, {
     status, headers: {
       "Content-Type": "text/html; charset=utf-8", ...SECURITY,
@@ -258,13 +278,13 @@ async function lookupToken(db, token, now) {
   return { kind: "ok", row, tokenHash };
 }
 
-function tokenProblem(kind, lang) {
+function tokenProblem(kind, lang, status = 400) {
   const again = `<p><a href="/?lang=${lang}#signup">${escHtml(t("page.signup_again", lang))}</a></p>`;
   if (kind === "expired") {
     return page(410, lang, t("page.expired_title", lang),
       `<p>${escHtml(t("page.expired_body", lang, { hours: TOKEN_TTL_MS / 3600000 }))}</p>${again}`);
   }
-  return page(400, lang, t("page.invalid_title", lang), `<p>${escHtml(t("page.invalid_body", lang))}</p>${again}`);
+  return page(status, lang, t("page.invalid_title", lang), `<p>${escHtml(t("page.invalid_body", lang))}</p>${again}`);
 }
 
 async function confirm(request, env, now) {
@@ -272,7 +292,9 @@ async function confirm(request, env, now) {
   let token = url.searchParams.get("token"), lang = normLang(url.searchParams.get("lang"));
   if (request.method === "POST") {
     const origin = request.headers.get("Origin");
-    if (origin && origin !== url.origin) return page(403, lang, t("page.invalid_title", lang), "");
+    // The no-referrer landing page can cause native forms to send Origin: null.
+    // The POST must still carry the unexpired, single-use token from the email.
+    if (origin && origin !== "null" && origin !== url.origin) return tokenProblem("invalid", lang, 403);
     const form = (await readForm(request)) || {};
     token = form.token; lang = normLang(form.lang || lang);
   }
@@ -288,7 +310,7 @@ async function confirm(request, env, now) {
       `<p>${escHtml(t("page.confirm_body", lang, { end }))}</p>
 <form method="post" action="/api/confirm"><input type="hidden" name="token" value="${escHtml(token)}">
 <input type="hidden" name="lang" value="${lang}">
-<button type="submit" style="font:inherit;padding:.6rem 1.2rem;border-radius:6px">${escHtml(t("page.confirm_button", lang))}</button></form>`);
+<button type="submit">${escHtml(t("page.confirm_button", lang))}</button></form>`);
   }
   const r = await env.DB.prepare(
     `UPDATE subscribers SET status = 'confirmed', confirmed_at = ?1, confirm_token_hash = NULL, confirm_expires_at = NULL
@@ -327,4 +349,5 @@ export async function handle(request, env, deps = {}) {
   }
   return env.ASSETS.fetch(request);
 }
+
 

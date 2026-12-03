@@ -200,7 +200,9 @@ def build_history_dashboard(trends: dict, backtest=None, generated_at: str | Non
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     catalog = json.dumps(i18n.catalog(), ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", _html.escape(i18n.t("title", i18n.DEFAULT))).replace("__LANG__", i18n.DEFAULT)
-            .replace("__POLL_REFERENCE__", "").replace("__I18N__", catalog).replace("__DATA__", payload))
+            .replace("__POLL_REFERENCE__", "")
+            .replace("__SIGNUP__", signup.render_card(lang=i18n.DEFAULT))
+            .replace("__I18N__", catalog).replace("__DATA__", payload))
 
 
 TRENDS_JS = r'''// ---------------------------------------------------------------- stance trends (stored weekly totals, #34)
