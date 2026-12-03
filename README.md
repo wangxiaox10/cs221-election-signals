@@ -107,6 +107,33 @@ Collected videos, comments, stance labels and `run.log` never leave the runner, 
 
 The weekly e-mail digest (D1, Resend, double opt-in) is the second part of #13 and isn't built yet.
 
+### Weekly digest edition (#29)
+
+After each publication that is `ready`, the workflow runs `digest.py`. It turns the run into one e-mail edition per digest language: `site/digest/edition.<lang>.html` and `.txt` for `en`, `fr` and `zh-CN`, plus `edition.json`. Subscribers get the language they chose at signup (#27). The sender (#30) delivers the editions; nothing is e-mailed yet.
+
+```powershell
+python digest.py --summary runs/latest/summary.json --release site/public/release.json `
+  --previous https://election.xiaowang.dev/digest/edition.json --out site/digest
+```
+
+**What an edition contains**
+- the data window and a link to the dashboard in the reader's language;
+- an "experimental estimate" label;
+- the attention ranking with its 90 % intervals;
+- the comment-support rank, when stance ran;
+- polls that are new since the last edition;
+- coverage notes: incomplete channels, candidates without videos, partial or uncollected windows, skipped steps.
+
+**Week-on-week changes.** Each edition shows what changed in rank and share since the previous one. Share moves under 0.5 point read as "steady". `edition_id` is the data snapshot date, so rerunning a week gives the same id and the same comparison: `edition.json` keeps the data it was compared against.
+
+**Where the previous edition comes from.** The workflow publishes `edition.json` (aggregates only) at `/digest/edition.json` next to the dashboard. Next week's edition reads it from there. If it's missing or unreadable, the edition is labelled the first one.
+
+**Between the rounds**, first-round material is labelled historical. Run-off polls are used only when they're marked `round: 2`.
+
+**When no edition is built.** No digest is produced when the run failed, or when `publish.py` returned paused, archived or invalid. Exit codes follow `publish.py`: 0 written, 1 invalid or leak, 3 paused, 4 archived.
+
+**Safety.** The HTML uses inline styles only: no images, scripts, remote CSS or fonts. The unsubscribe and privacy links are `{{UNSUBSCRIBE_URL}}` and `{{PRIVACY_URL}}` placeholders, which the sender fills per recipient. Every file goes through `publish.py`'s leak scan (API keys, secret values, comment text, commenter ids, e-mail addresses). A digest problem never blocks the dashboard deploy; the job summary reports it.
+
 ## Run the pilot
 
 1. Enable YouTube Data API v3 in a Google Cloud project and create an API key.
