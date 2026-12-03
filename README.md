@@ -60,6 +60,16 @@ The tab is built to take more elections later: the 2024 European and legislative
 
 **Tests.** `python test_lookback_backtest.py` covers the report, window boundaries, missing data and window switching. The navigation check drives the page in jsdom when Node and `jsdom` are installed (`npm install jsdom`), and is skipped otherwise.
 
+## Languages: English, Français, 简体中文 (#38)
+
+The dashboard opens in **English**. The switch at the top right changes every part of both tabs to French or Simplified Chinese: navigation, charts and tooltips, table headings, dates and numbers (`12.3%` / `12,3 %`, `Apr 8, 2022` / `8 avr. 2022` / `2022年4月8日`), coverage and missing-data states, methodology and caveats. Candidate names, channel names, source links and original video titles stay as they are.
+
+- **Shareable links.** `?lang=en`, `?lang=fr` or `?lang=zh-CN`, optionally with `?window=7|14|30`, and `#historique` for the backtests tab, e.g. `https://election.xiaowang.dev/?lang=en&window=14#historique`. Switching language keeps the current tab and window and updates the address.
+- **Remembered choice.** A language picked with the switch is kept for the next visit (browser storage). A `?lang=` link wins over it without replacing it.
+- **One catalog.** All text lives in `i18n.py`, used by the server-rendered reference-poll card and embedded in the page for everything the browser draws, so the page stays self-contained and offline. A few sentences the pipeline writes in French (a window's "not collected" reason, a backtest's unavailable outputs) are listed there as `data.*` messages; their French text must match the pipeline's word for word, and `test_i18n.py` checks that it does. To add text, add one entry with all three languages and the same `{placeholders}`.
+
+**Tests.** `python test_i18n.py` checks the catalog and, with Node and `jsdom`, drives the page: a fresh English visit, switching language on either tab and window, reloads, returning visitors, direct links, the missing-data dashboards and a phone-width layout.
+
 ## Publishing on Cloudflare (#13)
 
 The public site is **https://election.xiaowang.dev**: a Cloudflare Worker that serves static files only (`wrangler.jsonc`, no Worker code). The apex site at `xiaowang.dev` is untouched. Visitors see both tabs without signing in.
@@ -68,7 +78,7 @@ The public site is **https://election.xiaowang.dev**: a Cloudflare Worker that s
 
 It refuses to publish in these cases, and the last good dashboard stays online:
 - the run failed;
-- the dashboard lacks either tab or the lookback selector;
+- the dashboard lacks either tab, the lookback selector or the language switch;
 - the page contains an API key, the value of a secret environment variable, comment text, commenter identifiers or an e-mail address.
 
 Collected videos, comments, stance labels and `run.log` never leave the runner, and the workflow uploads only `site/public`.

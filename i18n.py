@@ -1,0 +1,583 @@
+"""
+i18n.py — the dashboard's translation catalog (#38): English, French and Simplified Chinese.
+
+One catalog serves both renderers. dashboard.py uses `t()` here for the HTML it writes on the
+server (the reference-poll card), and embeds `catalog()` in the page so the browser's `t()` reads
+the same messages. Both fill `{name}` placeholders the same way, verbatim: callers escape values.
+
+    from i18n import t
+    t("tab.live", "fr")                       # 'Perspectives 2027'
+    t("period.option", "zh-CN", n=7)          # '最近 7 天'
+
+Messages may contain markup (<b>, <sup>, <code>); they are trusted. Names, source links and
+original video titles are never translated: they come from the data, not from here.
+
+Some text arrives from the pipeline as French sentences (a window's "not collected" reason, a
+backtest's unavailable outputs). `DATA_PHRASES` lists the keys whose French message is exactly
+that sentence; `translate_data()` (and the browser's `tdata()`) recognise it and render the same
+message in the selected language, keeping its values. Text that matches none is shown as it came.
+"""
+from __future__ import annotations
+
+import re
+
+LANGS = [  # code, label in its own language, BCP 47 locale for number and date formatting
+    {"code": "en", "label": "English", "short": "EN", "locale": "en-US"},
+    {"code": "fr", "label": "Français", "short": "FR", "locale": "fr-FR"},
+    {"code": "zh-CN", "label": "简体中文", "short": "中文", "locale": "zh-CN"},
+]
+CODES = [l["code"] for l in LANGS]
+DEFAULT = "en"
+
+
+def _m(fr: str, en: str, zh: str) -> dict:
+    return {"fr": fr, "en": en, "zh-CN": zh}
+
+
+MESSAGES: dict[str, dict[str, str]] = {
+    # ------------------------------------------------------------------ shell
+    "title": _m("Présidentielle 2027 — signaux YouTube", "French presidential election 2027 — YouTube signals",
+                "2027 年法国总统选举 — YouTube 信号"),
+    "lang.label": _m("Langue", "Language", "语言"),
+    "tab.live": _m("Perspectives 2027", "2027 outlook", "2027 展望"),
+    "tab.hist": _m("Rétrospectives (backtests)", "Historical backtests", "历史回测"),
+    "period.label": _m("Période :", "Period:", "时间窗口："),
+    "period.option": _m("{n} derniers jours", "Last {n} days", "最近 {n} 天"),
+    "window.dates": _m("Fenêtre de {n} jours : du {start} au {end} ({label})",
+                       "{n}-day window: {start} to {end} ({label})",
+                       "{n} 天窗口：{start} 至 {end}（{label}）"),
+    "window.end.live": _m("fin : dernières données collectées", "end: latest collected data", "截止：最新采集数据"),
+    "window.end.hist": _m("fin : seuil pré-électoral", "end: pre-election cutoff", "截止：选前截止时间"),
+    "window.unavailable": _m("Fenêtre de {n} jours : indisponible pour cet onglet",
+                             "{n}-day window: not available on this tab", "{n} 天窗口：此标签页不可用"),
+    "unit.pts": _m("{v} pts", "{v} pts", "{v} 百分点"),
+    "ci.range": _m("[{lo} ; {hi}]", "[{lo}, {hi}]", "[{lo}, {hi}]"),
+    "other": _m("Autres", "Other", "其他"),
+    "col.candidate": _m("Candidat", "Candidate", "候选人"),
+    "col.channel": _m("Chaîne", "Channel", "频道"),
+
+    # ------------------------------------------------------------------ live tab: states and banners
+    "live.not_collected": _m("<b>Fenêtre non collectée.</b> {reason}", "<b>Window not collected.</b> {reason}",
+                             "<b>此窗口未采集数据。</b>{reason}"),
+    "live.no_data": _m("aucune donnée", "no data", "无数据"),
+    "live.not_collected_dates": _m(
+        "Fenêtre demandée : du {start} au {end}. Aucun résultat d'une autre fenêtre n'est affiché à la place.",
+        "Requested window: {start} to {end}. No results from another window are shown in its place.",
+        "所选窗口：{start} 至 {end}。不会用其他窗口的结果代替显示。"),
+    "live.generated": _m("Généré le {at} · {v} vidéos attribuées · {c} chaînes",
+                         "Generated {at} · {v} attributed videos · {c} channels",
+                         "生成于 {at} · {v} 个已归属视频 · {c} 个频道"),
+    "live.partial": _m(
+        "<b>Fenêtre partiellement couverte</b> : certaines chaînes n'atteignent pas le début de la fenêtre "
+        "(voir « Couverture des chaînes »).",
+        "<b>Window partially covered</b>: some channels don't reach back to the start of the window "
+        "(see “Channel coverage”).",
+        "<b>窗口仅部分覆盖</b>：部分频道的数据未回溯到窗口起点（见“频道覆盖”）。"),
+    "live.empty": _m("<b>Aucune vidéo sur un candidat dans cette fenêtre.</b>",
+                     "<b>No videos about a candidate in this window.</b>", "<b>此窗口内没有涉及候选人的视频。</b>"),
+    "live.stance_unavailable": _m("<b>Soutien des commentateurs indisponible pour cette fenêtre</b> : {reason}.",
+                                  "<b>Commenter support unavailable for this window</b>: {reason}.",
+                                  "<b>此窗口没有评论者支持度数据</b>：{reason}。"),
+    "live.demo": _m(
+        "<b>Données de démonstration.</b> Vidéos et sondage fictifs, générés pour montrer le tableau de bord — "
+        "aucun chiffre ici n'est réel.",
+        "<b>Demo data.</b> Fictional videos and poll, generated to show the dashboard — none of these numbers are real.",
+        "<b>演示数据。</b>视频和民调均为虚构，仅用于展示仪表板——此处数字均非真实。"),
+    "live.attention_note": _m(
+        "Ce tableau mesure l'<b>attention</b> sur YouTube, pas l'intention de vote. Les parts « modèle » ne "
+        "deviennent comparables aux sondages qu'après calibration.",
+        "This dashboard measures <b>attention</b> on YouTube, not voting intention. “Model” shares only become "
+        "comparable with polls after calibration.",
+        "本仪表板衡量的是 YouTube 上的<b>关注度</b>，而非投票意向。“模型”份额只有经过校准后才能与民调比较。"),
+
+    # ------------------------------------------------------------------ live tab: tiles
+    "tile.lead": _m("En tête (attention)", "Leading (attention)", "关注度领先"),
+    "tile.lead_n": _m("{share} · P(n°1) {p}", "{share} · P(#1) {p}", "{share} · 居首概率 {p}"),
+    "tile.detected": _m("Candidats détectés", "Candidates detected", "检测到的候选人"),
+    "tile.detected_n": _m("{n} vidéos attribuées", "{n} attributed videos", "{n} 个已归属视频"),
+    "tile.mae_poll": _m("Erreur moyenne vs sondage", "Mean error vs poll", "与民调的平均误差"),
+    "tile.mae_poll_n": _m("diagnostic sans le candidat (LOO, même sondage) {v}",
+                          "leave-one-out diagnostic (same poll) {v}", "留一法诊断（同一民调）{v}"),
+    "tile.order_poll": _m("Ordre vs sondage", "Ranking vs poll", "与民调的排序一致性"),
+    "tile.polls": _m("Sondages", "Polls", "民调"),
+    "tile.polls_n": _m("lancer avec --polls pour comparer", "run with --polls to compare", "使用 --polls 运行以进行比较"),
+
+    # ------------------------------------------------------------------ live tab: cards
+    "card.share.h": _m("Part d'attention YouTube", "YouTube attention share", "YouTube 关注度份额"),
+    "card.share.sub": _m("Part pondérée de chaque candidat, intervalle à 90 % (bootstrap sur les vidéos).",
+                         "Weighted share for each candidate, with a 90% interval (bootstrap over videos).",
+                         "每位候选人的加权份额，含 90% 区间（对视频做自助抽样）。"),
+    "card.poll.h": _m("Modèle calibré vs sondage", "Calibrated model vs poll", "校准模型与民调对比"),
+    "card.poll.sub": _m(
+        "Part prédite (puissance α = {alpha}) et part dans le sondage, renormalisées sur les candidats communs.",
+        "Predicted share (power α = {alpha}) and poll share, renormalised over the candidates in both.",
+        "预测份额（幂 α = {alpha}）与民调份额，均在两者共有的候选人上重新归一化。"),
+    "card.est.h": _m("Score YouTube exploratoire : attention × soutien", "Exploratory YouTube score: attention × support",
+                     "探索性 YouTube 评分：关注度 × 支持度"),
+    "card.est.formula": _m(
+        "Score ∝ attention<sup>α</sup> × (soutien des commentateurs ÷ soutien moyen)<sup>β</sup>, le soutien étant "
+        "ramené vers la moyenne quand l'échantillon est petit.",
+        "Score ∝ attention<sup>α</sup> × (commenter support ÷ mean support)<sup>β</sup>, with support shrunk towards "
+        "the mean when the sample is small.",
+        "评分 ∝ 关注度<sup>α</sup> × （评论者支持度 ÷ 平均支持度）<sup>β</sup>，样本较小时支持度向均值收缩。"),
+    "card.est.calibrated": _m(
+        "α = {alpha} et β = {beta} sont ajustés sur la moyenne des sondages, sur tous les candidats sondés. L'erreur "
+        "« sans le candidat » ci-dessous est un diagnostic intra-sondage : le candidat retiré vient de la même "
+        "moyenne, dont les autres impliquent déjà la part. Ce n'est pas une validation de prévision ; celle-ci "
+        "demande un sondage ultérieur comparable ou la reconstitution historique (#12).",
+        "α = {alpha} and β = {beta} are fitted to the poll average over all polled candidates. The leave-one-out "
+        "error below is a within-poll diagnostic: the held-out candidate comes from the same average, whose other "
+        "entries already imply its share. It is not a forecast validation; that needs a later comparable poll or "
+        "the historical replay (#12).",
+        "α = {alpha} 和 β = {beta} 是在所有被调查候选人上对民调平均值拟合得到的。下方的“留一”误差是民调内部的诊断："
+        "被留出的候选人来自同一平均值，其余候选人的数值已隐含了它的份额。这不是对预测的验证；验证需要之后一份可比的"
+        "民调或历史回测（#12）。"),
+    "card.est.uncalibrated": _m(
+        "Non calibré (α = β = 1) : sans sondages, ces niveaux ne sont pas comparables à des intentions de vote.",
+        "Not calibrated (α = β = 1): without polls, these levels are not comparable with voting intentions.",
+        "未校准（α = β = 1）：没有民调时，这些数值不能与投票意向相比较。"),
+    "card.est.disclaimer": _m("Score exploratoire des signaux YouTube, pas une prévision.",
+                              "An exploratory score from YouTube signals, not a forecast.",
+                              "这是基于 YouTube 信号的探索性评分，并非预测。"),
+    "card.trend.h": _m("Évolution hebdomadaire", "Weekly trend", "每周趋势"),
+    "card.trend.sub": _m(
+        "Part d'attention par semaine de publication ({n} premiers candidats), sans décroissance temporelle.",
+        "Attention share by publication week (top {n} candidates), without recency decay.",
+        "按发布周统计的关注度份额（前 {n} 位候选人），不做时间衰减。"),
+    "card.stance.h": _m("Soutien ou critique dans les commentaires", "Support or criticism in comments", "评论中的支持与批评"),
+    "card.stance.sub": _m(
+        "Position des commentateurs uniques envers chaque candidat (un avis par personne et par candidat). "
+        "Méthode : {method}. Les commentateurs ne sont pas un échantillon représentatif des électeurs.",
+        "Stance of unique commenters towards each candidate (one view per person per candidate). Method: {method}. "
+        "Commenters are not a representative sample of voters.",
+        "唯一评论者对每位候选人的立场（每人对每位候选人计一个观点）。方法：{method}。评论者并非选民的代表性样本。"),
+    "card.heat.h": _m("Qui parle de qui", "Who talks about whom", "谁在谈论谁"),
+    "card.heat.sub": _m(
+        "Répartition de l'attention de chaque chaîne entre candidats (% de la ligne). Révèle les biais de couverture.",
+        "How each channel's attention splits between candidates (% of the row). Reveals coverage bias.",
+        "每个频道的关注度在候选人之间的分配（占该行的百分比），可揭示报道偏向。"),
+    "card.videos.h": _m("Vidéos les plus influentes", "Most influential videos", "最具影响力的视频"),
+    "card.videos.sub": _m("Les 30 vidéos qui pèsent le plus dans le score. Cliquer un en-tête pour trier.",
+                          "The 30 videos that weigh most in the score. Click a heading to sort.",
+                          "对评分影响最大的 30 个视频。点击表头可排序。"),
+    "params": _m("Paramètres du modèle", "Model parameters", "模型参数"),
+
+    # ------------------------------------------------------------------ live tab: support ranking
+    "rank.h": _m("Classement par soutien des commentateurs", "Ranking by commenter support", "按评论者支持度排名"),
+    "rank.sub": _m(
+        "Stance des commentateurs, pas intention de vote. Part de soutien = soutien ÷ (soutien + critique), un avis "
+        "par commentateur unique et par candidat, avec intervalle de confiance à 95 %. Seuls les candidats avec au "
+        "moins {min} commentateurs ayant pris position sont classés ({ranked} sur {total}) ; les échantillons plus "
+        "petits sont signalés et non classés.",
+        "Commenter stance, not voting intention. Support share = support ÷ (support + criticism), one view per unique "
+        "commenter per candidate, with a 95% confidence interval. Only candidates with at least {min} commenters who "
+        "took a position are ranked ({ranked} of {total}); smaller samples are flagged and left unranked.",
+        "这是评论者立场，不是投票意向。支持比例 = 支持 ÷（支持 + 批评），每位唯一评论者对每位候选人计一个观点，附 95% "
+        "置信区间。只有至少 {min} 位表态评论者的候选人才参与排名（{total} 位中的 {ranked} 位）；样本较小的会被标注且不排名。"),
+    "rank.col.support_rank": _m("Rang soutien", "Support rank", "支持度排名"),
+    "rank.col.share": _m("Part de soutien", "Support share", "支持比例"),
+    "rank.col.ci": _m("IC 95 %", "95% CI", "95% 置信区间"),
+    "rank.col.expressed": _m("Avis exprimés", "Views expressed", "表态数"),
+    "rank.col.commenters": _m("Commentateurs", "Commenters", "评论者"),
+    "rank.col.attention_rank": _m("Rang attention", "Attention rank", "关注度排名"),
+    "rank.col.sample": _m("Échantillon", "Sample", "样本"),
+    "rank.for_against": _m("({s} pour · {o} contre)", "({s} for · {o} against)", "（{s} 支持 · {o} 反对）"),
+    "rank.badge.ok": _m("✓ suffisant", "✓ sufficient", "✓ 充足"),
+    "rank.badge.sparse": _m("⚠ faible (&lt; {min})", "⚠ small (&lt; {min})", "⚠ 偏少（&lt; {min}）"),
+    "rank.badge.none": _m("— aucun avis", "— no views", "— 无表态"),
+
+    # ------------------------------------------------------------------ live tab: channel coverage
+    "cov.h": _m("Couverture des chaînes", "Channel coverage", "频道覆盖"),
+    "cov.bad": _m(
+        "<b>{n} chaîne(s) ne couvrent qu'une partie de la fenêtre</b> (plafond de vidéos atteint) : elles sont "
+        "sous-pondérées. Relancer la collecte avec un plafond plus élevé.",
+        "<b>{n} channel(s) cover only part of the window</b> (video cap reached): they are under-weighted. Re-run "
+        "the collection with a higher cap.",
+        "<b>{n} 个频道仅覆盖窗口的一部分</b>（达到视频数量上限）：其权重偏低。请用更高的上限重新采集。"),
+    "cov.ok": _m("Toutes les chaînes couvrent la fenêtre.", "All channels cover the window.", "所有频道均覆盖整个窗口。"),
+    "cov.fetched": _m("{f} vidéos collectées, {a} attribuées à un candidat.",
+                      "{f} videos collected, {a} attributed to a candidate.", "共采集 {f} 个视频，其中 {a} 个归属于候选人。"),
+    "cov.col.videos": _m("Vidéos", "Videos", "视频数"),
+    "cov.col.first": _m("Première", "First", "最早"),
+    "cov.col.last": _m("Dernière", "Last", "最新"),
+    "cov.col.days": _m("Jours couverts", "Days covered", "覆盖天数"),
+    "cov.col.state": _m("État", "Status", "状态"),
+    "cov.truncated": _m("⚠ tronquée", "⚠ truncated", "⚠ 不完整"),
+    "cov.complete": _m("✓ complète", "✓ complete", "✓ 完整"),
+
+    # ------------------------------------------------------------------ live tab: charts and tooltips
+    "share.tip": _m("Part {share}<br>IC 90 % [{lo} ; {hi}]<br>P(n°1) {p} · rang médian {rank}<br>{n} vidéos",
+                    "Share {share}<br>90% CI [{lo}, {hi}]<br>P(#1) {p} · median rank {rank}<br>{n} videos",
+                    "份额 {share}<br>90% 区间 [{lo}, {hi}]<br>居首概率 {p} · 排名中位数 {rank}<br>{n} 个视频"),
+    "poll.legend.model": _m("Modèle calibré", "Calibrated model", "校准模型"),
+    "poll.legend.poll": _m("Sondage", "Poll", "民调"),
+    "poll.tip": _m("Modèle {m}<br>Sondage {p}<br>Écart {e}", "Model {m}<br>Poll {p}<br>Gap {e}", "模型 {m}<br>民调 {p}<br>差值 {e}"),
+    "poll.mae": _m(
+        "Erreur moyenne : modèle {m} · parts égales {u} · part brute {r}. Le modèle n'apporte quelque chose que s'il "
+        "bat ces deux références hors-échantillon.",
+        "Mean error: model {m} · equal shares {u} · raw share {r}. The model only adds something if it beats both "
+        "baselines out of sample.",
+        "平均误差：模型 {m} · 平均分配 {u} · 原始份额 {r}。只有在样本外优于这两个基准时，模型才有价值。"),
+    "trend.too_few": _m("Pas assez de semaines pour une tendance ({n}).", "Not enough weeks for a trend ({n}).",
+                        "周数不足，无法显示趋势（{n}）。"),
+    "trend.week": _m("Semaine du {w}", "Week of {w}", "{w} 当周"),
+    "heat.tip": _m("{v} de l'attention de la chaîne<br>{n} vidéos de cette chaîne",
+                   "{v} of the channel's attention<br>{n} videos from this channel",
+                   "占该频道关注度的 {v}<br>该频道共 {n} 个视频"),
+    "vid.col.title": _m("Vidéo", "Video", "视频"),
+    "vid.col.candidates": _m("Candidats (attribution)", "Candidates (attribution)", "候选人（归属）"),
+    "vid.col.views": _m("Vues", "Views", "观看次数"),
+    "vid.col.published": _m("Publiée", "Published", "发布日期"),
+    "vid.col.weight": _m("Poids", "Weight", "权重"),
+    "stance.support": _m("Soutien", "Support", "支持"),
+    "stance.neutral": _m("Neutre", "Neutral", "中立"),
+    "stance.oppose": _m("Critique", "Criticism", "批评"),
+    "stance.label": _m("{s} pour · {o} contre", "{s} for · {o} against", "{s} 支持 · {o} 反对"),
+    "stance.tip": _m(
+        "{a} commentateurs · {c} commentaires<br>Soutien {s} ({ps}) · neutre {n} ({pn}) · critique {o} ({po})<br>"
+        "Part de soutien hors neutres {share}",
+        "{a} commenters · {c} comments<br>Support {s} ({ps}) · neutral {n} ({pn}) · criticism {o} ({po})<br>"
+        "Support share excluding neutrals {share}",
+        "{a} 位评论者 · {c} 条评论<br>支持 {s}（{ps}）· 中立 {n}（{pn}）· 批评 {o}（{po}）<br>不含中立的支持比例 {share}"),
+    "stance.note": _m(
+        "Barres et chiffres : part de <b>tous</b> les commentateurs uniques, neutres compris ({legend}). Le classement "
+        "par soutien ci-dessous exclut les neutres : soutien ÷ (soutien + critique).",
+        "Bars and figures: share of <b>all</b> unique commenters, neutrals included ({legend}). The support ranking "
+        "below excludes neutrals: support ÷ (support + criticism).",
+        "条形与数字：占<b>全部</b>唯一评论者的比例，含中立者（{legend}）。下方支持度排名不含中立者：支持 ÷（支持 + 批评）。"),
+    "stance.note.compact": _m("pour / contre", "for / against", "支持 / 反对"),
+    "stance.note.full": _m("pour · contre", "for · against", "支持 · 反对"),
+
+    # ------------------------------------------------------------------ live tab: exploratory score
+    "est.insufficient": _m("Données insuffisantes : aucun score calculé ({why}).",
+                           "Insufficient data: no score computed ({why}).", "数据不足：未计算评分（{why}）。"),
+    "est.why.no_candidates": _m("aucun candidat", "no candidates", "没有候选人"),
+    "est.why.no_attention": _m("aucune attention YouTube mesurée", "no YouTube attention measured", "未测得 YouTube 关注度"),
+    "est.polled_no_yt": _m("Candidats sondés sans couverture YouTube : {names}.",
+                           "Polled candidates without YouTube coverage: {names}.", "有民调但无 YouTube 覆盖的候选人：{names}。"),
+    "est.verdict.beats_uniform_and_attention_only": _m(
+        "Diagnostic intra-sondage : le score combiné reproduit mieux la moyenne des sondages que l'attention seule "
+        "et que des parts égales.",
+        "Within-poll diagnostic: the combined score reproduces the poll average better than attention alone and "
+        "better than equal shares.",
+        "民调内部诊断：组合评分对民调平均值的拟合优于仅用关注度，也优于平均分配。"),
+    "est.verdict.support_adds_nothing": _m(
+        "Diagnostic intra-sondage : le soutien des commentateurs n'améliore pas le score (β = {beta}) ; l'attention "
+        "seule fait aussi bien.",
+        "Within-poll diagnostic: commenter support does not improve the score (β = {beta}); attention alone does "
+        "as well.",
+        "民调内部诊断：评论者支持度并未改善评分（β = {beta}）；仅用关注度效果相同。"),
+    "est.verdict.no_better_than_uniform": _m(
+        "Diagnostic intra-sondage : le score ne reproduit pas mieux la moyenne des sondages que des parts égales.",
+        "Within-poll diagnostic: the score does not reproduce the poll average better than equal shares.",
+        "民调内部诊断：评分对民调平均值的拟合并不优于平均分配。"),
+    "est.verdict.incomplete_field": _m(
+        "Pas de verdict : des candidats sondés n'ont aucune couverture YouTube ({names}). Ils sont comptés avec un "
+        "score de 0 dans les erreurs.",
+        "No verdict: some polled candidates have no YouTube coverage ({names}). They count with a score of 0 in the "
+        "errors.",
+        "无结论：部分被调查候选人没有 YouTube 覆盖（{names}）。计算误差时其评分记为 0。"),
+    "est.loo": _m(
+        "Erreur moyenne « sans le candidat » (diagnostic, pas une prévision) : combinée {c} · attention seule {a} · "
+        "parts égales {u}, sur les {n} candidats sondés{extra}.",
+        "Leave-one-out mean error (a diagnostic, not a forecast): combined {c} · attention only {a} · equal shares "
+        "{u}, over the {n} polled candidates{extra}.",
+        "“留一”平均误差（诊断，非预测）：组合 {c} · 仅关注度 {a} · 平均分配 {u}，基于 {n} 位被调查候选人{extra}。"),
+    "est.loo.extra": _m(" dont {k} sans YouTube", ", {k} of them without YouTube", "，其中 {k} 位无 YouTube 数据"),
+    "est.legend.score": _m("Score, chiffre affiché (intervalle à 90 %)", "Score, figure shown (90% interval)",
+                           "评分，显示数值（90% 区间）"),
+    "est.legend.polls": _m("Moyenne des sondages (survol pour le détail)", "Poll average (hover for details)",
+                           "民调平均值（悬停查看详情）"),
+    "est.tip.no_yt": _m("Aucune vidéo YouTube : score 0", "No YouTube videos: score 0", "无 YouTube 视频：评分为 0"),
+    "est.tip.score": _m("Score {v} [{lo} ; {hi}]", "Score {v} [{lo}, {hi}]", "评分 {v} [{lo}, {hi}]"),
+    "est.tip.polls": _m("Sondages {p} · écart {e}", "Polls {p} · gap {e}", "民调 {p} · 差值 {e}"),
+    "est.tip.attention": _m("Attention {a}", "Attention {a}", "关注度 {a}"),
+    "est.tip.support": _m("Soutien {raw} → {shrunk} après lissage", "Support {raw} → {shrunk} after smoothing",
+                          "支持度 {raw} → 平滑后 {shrunk}"),
+    "est.tip.support_raw": _m("{v} brut sur {n} avis", "{v} raw from {n} views", "原始 {v}（{n} 个表态）"),
+    "est.tip.no_views": _m("aucun avis", "no views", "无表态"),
+    "est.foot.pale": _m("Barres pâles : pas de données de soutien (aucun ajustement).",
+                        "Pale bars: no support data (no adjustment).", "浅色条：无支持度数据（未调整）。"),
+    "est.foot.no_yt": _m("Sondés sans couverture YouTube (score 0, gardés dans la comparaison) : {names}.",
+                         "Polled without YouTube coverage (score 0, kept in the comparison): {names}.",
+                         "有民调但无 YouTube 覆盖（评分为 0，仍纳入比较）：{names}。"),
+    "est.foot.others": _m("Sans sondage, non affichés : {names}.", "Not polled, not shown: {names}.",
+                          "无民调、未显示：{names}。"),
+
+    # ------------------------------------------------------------------ reference-poll card (rendered on the server)
+    "pollref.h": _m("Sondages publiés de référence", "Published reference polls", "已发布的参考民调"),
+    "pollref.lead.polls": _m(
+        "Les {n} sondages les plus récents d'instituts établis (un par institut), la moyenne pondérée de tous les "
+        "sondages retenus{est}.",
+        "The {n} most recent polls from established pollsters (one per pollster) and the weighted average of all "
+        "polls kept{est}.",
+        "来自知名民调机构的最近 {n} 份民调（每家一份）以及所有入选民调的加权平均{est}。"),
+    "pollref.lead.polls_est": _m(" et le score YouTube exploratoire", ", with the exploratory YouTube score",
+                                 "，并附探索性 YouTube 评分"),
+    "pollref.lead.flat": _m("Moyenne des sondages du fichier fourni ; le détail par sondage n'y figure pas{est}.",
+                            "Average of the polls in the supplied file, which has no per-poll detail{est}.",
+                            "所提供文件中的民调平均值，文件中没有逐份民调的明细{est}。"),
+    "pollref.lead.flat_est": _m(", avec le score YouTube exploratoire", ", with the exploratory YouTube score",
+                                "，并附探索性 YouTube 评分"),
+    "pollref.source": _m("Source : {source}.", "Source: {source}.", "来源：{source}。"),
+    "pollref.as_of": _m("{source}, terrain jusqu'au {date}", "{source}, fieldwork up to {date}", "{source}，调查截至 {date}"),
+    "pollref.window_note": _m("Ces sondages ont leur propre fenêtre et ne suivent pas le sélecteur de période.",
+                              "These polls have their own window and don't follow the period selector.",
+                              "这些民调有各自的时间窗口，不随时间窗口选择器变化。"),
+    "pollref.calib_missing": _m(
+        "<b>Calibration attention / sondage indisponible</b> : {shared} candidat(s) sondé(s) avec des données "
+        "YouTube, il en faut {needed}{missing}.",
+        "<b>Attention-vs-poll calibration unavailable</b>: {shared} polled candidate(s) with YouTube data, "
+        "{needed} needed{missing}.",
+        "<b>关注度与民调的校准不可用</b>：有 YouTube 数据的被调查候选人 {shared} 位，至少需要 {needed} 位{missing}。"),
+    "pollref.calib_missing_list": _m(" (sans couverture YouTube : {names})", " (no YouTube coverage: {names})",
+                                     "（无 YouTube 覆盖：{names}）"),
+    "pollref.notice": _m("notice", "notice", "说明"),
+    "pollref.avg.weighted": _m('Moyenne<br><span class="sub">pondérée</span>', 'Weighted<br><span class="sub">average</span>',
+                               '加权<br><span class="sub">平均</span>'),
+    "pollref.avg.plain": _m('Moyenne<br><span class="sub">des sondages</span>', 'Poll<br><span class="sub">average</span>',
+                            '民调<br><span class="sub">平均</span>'),
+    "pollref.est": _m('Score<br><span class="sub">YouTube exploratoire</span>',
+                      'Exploratory<br><span class="sub">YouTube score</span>', '探索性<br><span class="sub">YouTube 评分</span>'),
+
+    # ------------------------------------------------------------------ historical tab
+    "method.uniform": _m("Parts égales", "Equal shares", "平均分配"),
+    "method.attention": _m("Attention YouTube", "YouTube attention", "YouTube 关注度"),
+    "method.attention_stance": _m("Attention × soutien", "Attention × support", "关注度 × 支持度"),
+    "hist.default_label": _m("Backtest", "Backtest", "回测"),
+    "hist.default_unit": _m("candidat", "candidate", "候选人"),
+    "hist.sub": _m("Unité de comparaison : {unit} · vote le {vote} · seuil {cutoff} · cible : résultat officiel ({source}).",
+                   "Unit of comparison: {unit} · vote on {vote} · cutoff {cutoff} · target: official result ({source}).",
+                   "比较单位：{unit} · 投票日 {vote} · 截止 {cutoff} · 目标：官方结果（{source}）。"),
+    "election.pres2022.label": _m("Présidentielle 2022 — premier tour", "2022 presidential election — first round",
+                                  "2022 年总统选举 — 第一轮"),
+    "election.pres2022.unit": _m("candidat", "candidate", "候选人"),
+    "election.pres2022.official_source": _m(
+        "Ministère de l'Intérieur, résultats définitifs du 1er tour (11 avril 2022)",
+        "French Ministry of the Interior, final first-round results (11 April 2022)",
+        "法国内政部，第一轮最终结果（2022 年 4 月 11 日）"),
+    "hist.missing": _m(
+        "<b>Aucun backtest enregistré</b> ({reason}). Seuls les résultats officiels et la base « parts égales » sont "
+        "affichés. Pour le générer : {c1}, {c2}, puis {c3} (voir README).",
+        "<b>No saved backtest</b> ({reason}). Only the official results and the equal-shares baseline are shown. "
+        "To generate it: {c1}, {c2}, then {c3} (see the README).",
+        "<b>没有已保存的回测</b>（{reason}）。仅显示官方结果和“平均分配”基准。生成方法：{c1}、{c2}，然后 {c3}（见 README）。"),
+    "hist.window_missing": _m(
+        "<b>Fenêtre de {n} jours absente du backtest enregistré.</b> Aucun résultat d'une autre fenêtre n'est affiché à la place.",
+        "<b>The {n}-day window is not in the saved backtest.</b> No results from another window are shown in its place.",
+        "<b>已保存的回测中没有 {n} 天窗口。</b>不会用其他窗口的结果代替显示。"),
+    "hist.partial": _m(
+        "<b>Fenêtre partiellement couverte</b> : la collecte commence le {from}, après le début de la fenêtre ({start}).",
+        "<b>Window partially covered</b>: the collection starts on {from}, after the start of the window ({start}).",
+        "<b>窗口仅部分覆盖</b>：采集始于 {from}，晚于窗口起点（{start}）。"),
+    "hist.empty": _m("<b>Aucune vidéo collectée dans cette fenêtre.</b>", "<b>No videos collected in this window.</b>",
+                     "<b>此窗口内未采集到视频。</b>"),
+    "hist.unavailable": _m("<b>Sorties indisponibles pour cette fenêtre :</b>", "<b>Outputs unavailable for this window:</b>",
+                           "<b>此窗口不可用的输出：</b>"),
+    "hist.tile.mae": _m("Erreur moyenne · {m}", "Mean error · {m}", "平均误差 · {m}"),
+    "hist.tile.order_na": _m("ordre : sans objet", "ranking: not applicable", "排序：不适用"),
+    "hist.tile.spearman": _m("ρ de Spearman {v}", "Spearman ρ {v}", "Spearman ρ {v}"),
+    "hist.tile.unavailable": _m("indisponible", "unavailable", "不可用"),
+    "hist.tile.polls": _m("Référence · sondages", "Reference · polls", "参考 · 民调"),
+    "hist.tile.polls_n": _m("séparée, hors méthodes", "separate, not one of the methods", "单独列出，不属于上述方法"),
+    "hist.cov.h": _m("Couverture", "Coverage", "覆盖情况"),
+    "hist.cov.body": _m(
+        "{ch} chaînes · {v} vidéos dans la fenêtre ({s} retenues, {x} écartées car leur décompte de commentaires est "
+        "tronqué) · {c} commentaires antérieurs au seuil{expressed}.",
+        "{ch} channels · {v} videos in the window ({s} kept, {x} excluded because their comment count is truncated) "
+        "· {c} comments before the cutoff{expressed}.",
+        "{ch} 个频道 · 窗口内 {v} 个视频（保留 {s} 个，{x} 个因评论计数被截断而排除）· 截止前评论 {c} 条{expressed}。"),
+    "hist.cov.expressed": _m(" · {n} commentateurs ayant pris position", " · {n} commenters who took a position",
+                             " · {n} 位表态评论者"),
+    "hist.cov.no_videos": _m("<b>Sans vidéo :</b> {names} (gardés, part 0).", "<b>No videos:</b> {names} (kept, share 0).",
+                             "<b>无视频：</b>{names}（保留，份额为 0）。"),
+    "hist.cov.gaps": _m("<b>Lacunes de collecte :</b> {gaps}.", "<b>Collection gaps:</b> {gaps}.", "<b>采集缺口：</b>{gaps}。"),
+    "hist.cov.no_gaps": _m("Aucune lacune de collecte signalée.", "No collection gaps reported.", "未报告采集缺口。"),
+    "hist.chart.h": _m("Estimations vs résultat officiel", "Estimates vs official result", "估计值与官方结果对比"),
+    "hist.chart.sub": _m(
+        "Part estimée par chaque méthode, renormalisée sur les {n} candidats officiels ; le trait noir est le résultat officiel.",
+        "Share estimated by each method, renormalised over the {n} official candidates; the black tick is the official result.",
+        "各方法估计的份额，在 {n} 位正式候选人上重新归一化；黑色竖线为官方结果。"),
+    "hist.legend.official": _m("Officiel", "Official", "官方"),
+    "hist.legend.uniform": _m("Parts égales ({v})", "Equal shares ({v})", "平均分配（{v}）"),
+    "hist.tip.official": _m("Officiel {v} (rang {r})", "Official {v} (rank {r})", "官方 {v}（第 {r} 名）"),
+    "hist.table.h": _m("Candidat par candidat", "Candidate by candidate", "逐位候选人"),
+    "hist.table.sub": _m(
+        "Erreur = estimation − officiel, en points. Δ soutien = effet du soutien des commentateurs par rapport à l'attention seule.",
+        "Error = estimate − official, in points. Δ support = effect of commenter support compared with attention alone.",
+        "误差 = 估计值 − 官方值（百分点）。Δ 支持度 = 相对于仅用关注度，评论者支持度带来的影响。"),
+    "hist.col.official": _m("Officiel", "Official", "官方"),
+    "hist.col.rank": _m("Rang", "Rank", "排名"),
+    "hist.col.delta": _m("Δ soutien", "Δ support", "Δ 支持度"),
+    "hist.col.polls": _m("Sondages (réf.)", "Polls (ref.)", "民调（参考）"),
+    "hist.col.mean": _m("Erreur moyenne", "Mean error", "平均误差"),
+    "hist.stance_effect": _m("Effet du soutien des commentateurs : erreur moyenne {a} → {b} ({dir} de {d}).",
+                             "Effect of commenter support: mean error {a} → {b} ({dir} of {d}).",
+                             "评论者支持度的影响：平均误差 {a} → {b}（{dir} {d}）。"),
+    "hist.dir.better": _m("amélioration", "improvement", "改善"),
+    "hist.dir.worse": _m("dégradation", "worsening", "变差"),
+    "hist.dir.same": _m("sans changement", "no change", "无变化"),
+    "hist.how.h": _m("Comment fonctionne ce backtest", "How this backtest works", "本回测的原理"),
+    "hist.how.window": _m(
+        "<b>Fenêtre et seuil.</b> Vidéos publiées entre le {start} et le {cutoff}, début du silence électoral. Rien de "
+        "postérieur n'est utilisé.",
+        "<b>Window and cutoff.</b> Videos published between {start} and {cutoff}, the start of the pre-election "
+        "silence period. Nothing later is used.",
+        "<b>窗口与截止时间。</b>使用 {start} 至 {cutoff}（选举静默期开始）之间发布的视频，之后的内容一概不用。"),
+    "hist.how.attribution": _m(
+        "<b>Attribution.</b> Une vidéo est attribuée aux candidats de 2022 que nomment son titre et sa description "
+        "(liste de 2022) ; une vidéo sur plusieurs candidats est partagée entre eux.",
+        "<b>Attribution.</b> A video is attributed to the 2022 candidates named in its title and description (2022 "
+        "list); a video about several candidates is split between them.",
+        "<b>归属。</b>视频归属于其标题和描述中提到的 2022 年候选人（2022 年名单）；涉及多位候选人的视频在他们之间平分。"),
+    "hist.how.attention": _m(
+        "<b>Attention.</b> Mêmes réglages que le tableau en direct, mais la portée est le nombre de commentaires "
+        "publiés avant le seuil : vues et likes d'époque ne sont pas récupérables (les totaux d'aujourd'hui incluent "
+        "l'après-élection). L'engagement est donc désactivé. Les vidéos dont le décompte est tronqué sont écartées.",
+        "<b>Attention.</b> Same settings as the live dashboard, but reach is the number of comments posted before the "
+        "cutoff: views and likes as of then can't be recovered (today's totals include the post-election period). "
+        "Engagement is therefore turned off. Videos whose count is truncated are excluded.",
+        "<b>关注度。</b>设置与实时仪表板相同，但覆盖面以截止前发布的评论数衡量：当时的观看数和点赞数已无法获取（如今的总数"
+        "包含选举之后）。因此不计互动指标。评论计数被截断的视频被排除。"),
+    "hist.how.stance": _m(
+        "<b>Soutien des commentateurs.</b> Commentaires publiés avant le seuil, ceux modifiés après sont exclus. "
+        "Classifieur {backend} ; un avis par commentateur et par candidat (majorité de ses commentaires).",
+        "<b>Commenter support.</b> Comments posted before the cutoff; those edited afterwards are excluded. "
+        "Classifier {backend}; one view per commenter per candidate (the majority of their comments).",
+        "<b>评论者支持度。</b>使用截止前发布的评论，之后被编辑过的评论排除。分类器 {backend}；每位评论者对每位候选人计一个"
+        "观点（取其多数评论的立场）。"),
+    "hist.how.shares": _m(
+        "<b>Des scores aux parts.</b> Attention seule : part d'attention. Combinée : attention<sup>α</sup> × (soutien "
+        "ramené vers la moyenne ÷ soutien moyen)<sup>β</sup> avec α = {alpha}, β = {beta} et {prior} "
+        "pseudo-commentateurs. Les deux sont renormalisées à 100 % sur les candidats officiels ; un candidat sans "
+        "vidéo garde 0.",
+        "<b>From scores to shares.</b> Attention only: the attention share. Combined: attention<sup>α</sup> × (support "
+        "shrunk towards the mean ÷ mean support)<sup>β</sup> with α = {alpha}, β = {beta} and {prior} "
+        "pseudo-commenters. Both are renormalised to 100% over the official candidates; a candidate without videos "
+        "keeps 0.",
+        "<b>从评分到份额。</b>仅关注度：即关注度份额。组合：关注度<sup>α</sup> × （向均值收缩的支持度 ÷ 平均支持度）"
+        "<sup>β</sup>，其中 α = {alpha}，β = {beta}，伪评论者 {prior} 位。两者都在正式候选人上重新归一化为 100%；没有视频的"
+        "候选人份额为 0。"),
+    "hist.how.fit": _m("<b>Ajustement ou test ?</b> {text}", "<b>Fit or test?</b> {text}", "<b>拟合还是检验？</b>{text}"),
+    "hist.fit.false": _m("Paramètres fixés à l'avance : test rétrospectif, aucun réglage sur le résultat.",
+                         "Parameters fixed in advance: a retrospective test, with no tuning on the result.",
+                         "参数预先固定：这是回顾性检验，没有根据结果调参。"),
+    "hist.fit.true": _m("<b>Paramètres choisis avec le résultat de 2022 : ceci est un ajustement, pas un test.</b>",
+                        "<b>Parameters chosen using the 2022 result: this is a fit, not a test.</b>",
+                        "<b>参数是参照 2022 年结果选定的：这是拟合，不是检验。</b>"),
+    "hist.fit.none": _m("Aucun backtest enregistré.", "No saved backtest.", "没有已保存的回测。"),
+    "hist.how.one": _m(
+        "<b>Une élection, un test.</b> Un seul scrutin rétrospectif ne prouve pas que la méthode prévoit : c'est une "
+        "vérification, pas une validation.",
+        "<b>One election, one test.</b> A single retrospective election does not prove the method can forecast: it's "
+        "a check, not a validation.",
+        "<b>一次选举，一次检验。</b>单次回顾性选举不能证明该方法具备预测能力：这只是核查，而非验证。"),
+    "hist.how.diff": _m(
+        "<b>Différences avec le tableau en direct.</b> Portée = commentaires avant le seuil (pas les vues), engagement "
+        "désactivé, liste de candidats de 2022, comparaison au résultat officiel plutôt qu'aux sondages.{polls}",
+        "<b>Differences from the live dashboard.</b> Reach = comments before the cutoff (not views), engagement turned "
+        "off, 2022 candidate list, comparison with the official result rather than polls.{polls}",
+        "<b>与实时仪表板的区别。</b>覆盖面 = 截止前的评论数（而非观看数），不计互动，使用 2022 年候选人名单，与官方结果而非"
+        "民调比较。{polls}"),
+    "hist.how.polls_yes": _m(" Les sondages ne sont qu'une référence séparée.", " Polls are only a separate reference.",
+                             "民调仅作为单独参考。"),
+    "hist.how.polls_no": _m(" Aucun sondage n'est utilisé.", " No polls are used.", "未使用任何民调。"),
+
+    # ------------------------------------------------------------------ sentences the pipeline writes in French
+    # (DATA_PHRASES): the French text must stay word for word what run_ranker.py / backtest_report.py write.
+    "data.not_collected": _m("la collecte ne couvre que {days} jours (relancer avec --days {w})",
+                             "the collection only covers {days} days (re-run with --days {w})",
+                             "采集仅覆盖 {days} 天（请用 --days {w} 重新运行）"),
+    "data.stance_collection_only": _m(
+        "le soutien des commentateurs n'est calculé que sur la collecte entière ({days} jours) ; relancer avec "
+        "--stance-labels pour chaque fenêtre",
+        "commenter support is only computed over the whole collection ({days} days); re-run with --stance-labels "
+        "for each window",
+        "评论者支持度仅基于整个采集期（{days} 天）计算；请用 --stance-labels 为每个窗口重新运行"),
+    "data.no_backtest_path": _m("aucun backtest enregistré ({path} introuvable)", "no saved backtest ({path} not found)",
+                                "没有已保存的回测（找不到 {path}）"),
+    "data.no_backtest": _m("aucun backtest enregistré", "no saved backtest", "没有已保存的回测"),
+    "data.backtest_unreadable": _m("fichier de backtest illisible : {err}", "unreadable backtest file: {err}",
+                                   "回测文件无法读取：{err}"),
+    "data.backtest_no_windows": _m("fichier de backtest sans fenêtres", "backtest file has no windows", "回测文件中没有窗口"),
+    "data.no_candidate_videos": _m("aucune vidéo sur un candidat dans la fenêtre", "no videos about a candidate in the window",
+                                   "窗口内没有涉及候选人的视频"),
+    "data.no_precutoff_comments_window": _m("aucun commentaire antérieur au seuil sur les vidéos de la fenêtre",
+                                            "no comments before the cutoff on the window's videos",
+                                            "窗口内的视频在截止前没有评论"),
+    "data.no_precutoff_comments": _m(
+        "aucun commentaire antérieur au seuil ({n} fourni(s), tous publiés ou modifiés après le seuil, ou non datés)",
+        "no comments before the cutoff ({n} supplied, all posted or edited after the cutoff, or undated)",
+        "截止前没有评论（提供了 {n} 条，均在截止后发布或编辑，或没有时间戳）"),
+    "data.comments_not_collected": _m("commentaires non collectés (stance.py fetch --before)",
+                                      "comments not collected (stance.py fetch --before)",
+                                      "未采集评论（stance.py fetch --before）"),
+    "data.no_position": _m("aucun commentateur n'a pris position dans la fenêtre",
+                           "no commenter took a position in the window", "窗口内没有评论者表态"),
+    "data.fit_note": _m(
+        "Aucun paramètre n'est choisi avec le résultat de 2022 : c'est un test rétrospectif, pas un ajustement.",
+        "No parameter is chosen using the 2022 result: this is a retrospective test, not a fit.",
+        "没有任何参数是参照 2022 年结果选定的：这是回顾性检验，而非拟合。"),
+}
+
+DATA_PHRASES = [k for k in MESSAGES if k.startswith("data.")]
+_PH = re.compile(r"\{(\w+)\}")
+
+
+def normalize(code: str | None) -> str | None:
+    """A supported language code for `code` (case-insensitive; 'zh', 'zh-Hans' → 'zh-CN'), or None."""
+    if not code:
+        return None
+    c = code.strip().lower()
+    if c in ("zh", "zh-cn", "zh-hans", "zh-hans-cn"):
+        return "zh-CN"
+    return c if c in ("en", "fr") else None
+
+
+def _value(v, lang: str) -> str:
+    """An argument as text. {"$t": key, "args": {...}} is a nested message; {"$day": "YYYY-MM-DD"} a date,
+    which the browser formats for the language (the server leaves it as ISO)."""
+    if isinstance(v, dict):
+        if "$t" in v:
+            return t(v["$t"], lang, **(v.get("args") or {}))
+        if "$day" in v:
+            return str(v["$day"])
+    return "" if v is None else str(v)
+
+
+def t(key: str, lang: str = DEFAULT, **args) -> str:
+    """The message `key` in `lang` (English if missing), with `{name}` filled verbatim from `args`."""
+    m = MESSAGES.get(key)
+    s = (m.get(lang) or m[DEFAULT]) if m else key
+    return _PH.sub(lambda g: _value(args.get(g.group(1)), lang), s)
+
+
+def placeholders(s: str) -> set[str]:
+    return set(_PH.findall(s))
+
+
+def _phrase_regex(template: str) -> re.Pattern:
+    parts, out, pos = template, [], 0
+    for g in _PH.finditer(parts):
+        out.append(re.escape(parts[pos:g.start()]) + f"(?P<{g.group(1)}>.+?)")
+        pos = g.end()
+    return re.compile("^" + "".join(out) + re.escape(parts[pos:]) + "$", re.S)
+
+
+_PHRASE_RX = [(k, _phrase_regex(MESSAGES[k]["fr"])) for k in DATA_PHRASES]
+
+
+def translate_data(text: str | None, lang: str = DEFAULT) -> str | None:
+    """A French sentence from the pipeline in `lang`, keeping its values; unknown text unchanged."""
+    if not text:
+        return text
+    for key, rx in _PHRASE_RX:
+        m = rx.match(text)
+        if m:
+            return t(key, lang, **m.groupdict())
+    return text
+
+
+def catalog() -> dict:
+    """What the page embeds: the languages, every message, and which messages are pipeline phrases."""
+    return {"langs": LANGS, "default": DEFAULT, "messages": MESSAGES, "phrases": DATA_PHRASES}
