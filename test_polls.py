@@ -299,6 +299,21 @@ def test_inconsistent_publication_dates_and_late_fieldwork_are_excluded():
     assert loaded["b"].published is None and loaded["g"].published == date(2022, 3, 4)
 
 
+
+def test_require_published_leaves_out_polls_dated_by_the_lag():
+    """2022 backtest reference (PR #54 review): with require_published, a poll without a recorded
+    publication date is left out rather than dated by fieldwork end + lag."""
+    from datetime import date
+    dated = Poll(id="a", institute="A", end=date(2022, 4, 5), sample=1000, round=1, hypothesis=None,
+                 shares={"X": 60, "Y": 40}, published=date(2022, 4, 6))
+    undated = Poll(id="b", institute="B", end=date(2022, 4, 4), sample=1000, round=1, hypothesis=None,
+                   shares={"X": 50, "Y": 50})
+    assert {p.id for p in select([dated, undated], as_of=date(2022, 4, 7), window_days=7)} == {"a", "b"}
+    assert [p.id for p in select([dated, undated], as_of=date(2022, 4, 7), window_days=7, require_published=True)] == ["a"]
+    ref = build_reference([dated, undated], known_by=date(2022, 4, 7), window_days=7, require_published=True)
+    assert [q["id"] for q in ref["_polls"]] == ["a"] and ref["X"] == 60
+    assert "only polls with a recorded publication date" in ref["_method"]
+
 if __name__ == "__main__":
     test_select_and_aggregate()
     test_all_waves_keeps_rolling()
@@ -313,4 +328,5 @@ if __name__ == "__main__":
     test_csv_published_column_and_cli_as_of()
     test_bloc_snapshots_use_publication_dates()
     test_inconsistent_publication_dates_and_late_fieldwork_are_excluded()
+    test_require_published_leaves_out_polls_dated_by_the_lag()
     print("all poll tests passed")

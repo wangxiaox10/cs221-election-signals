@@ -174,17 +174,32 @@ def test_poll_publication_is_checked_against_the_cutoff_instant():
     assert not ok({**cut, "published": "2022-04-08T20:00:00"})               # a time without a zone: ambiguous
     # a cutoff-day poll without a verified publication time can't be placed before 22:00
     assert not ok({**cut, "published": "2022-04-08"})
-    assert not ok(cut)                                                       # no date: fieldwork end + 1 day
-    assert not ok({"institute": "X", "end": "2022-04-07"})                   # → 8 April, the cutoff day
-    assert ok({"institute": "X", "end": "2022-04-06"})                       # → 7 April: a whole day before
+    # no recorded publication: fieldwork end + 1 day is a guess, so it never verifies anything (2nd review)
+    assert not ok(cut)
+    assert not ok({"institute": "X", "end": "2022-04-06"})                   # would be 7 April, but unrecorded
+    assert not ok({"institute": "X", "end": "2022-03-20", "published": None})
+    assert br.poll_known_at({"institute": "X", "end": "2022-04-06"}) == ("inferred", __import__("datetime").date(2022, 4, 7))
     assert ok({"institute": "X", "end": "2022-04-07", "published": "2022-04-07"})
     # a publication before fieldwork end can't be right: treated as missing, so the lag applies
     assert not ok({"institute": "X", "end": "2022-04-08", "published": "2022-04-01"})
-    # the bundled average is rebuilt from polls known by 7 April; the earlier one with 8 April polls is refused
+    # the bundled average: every poll has a recorded publication date by 7 April, none inferred from fieldwork
     polls, meta = br.load_polls()
     assert meta["as_of"] == "2022-04-07" and meta["n_polls"] > 0
     raw = json.load(open(br.DEFAULT_POLLS, encoding="utf-8"))
     assert all(ok(q) for q in raw["_polls"]) and max(q["end"] for q in raw["_polls"]) < "2022-04-08"
+    assert all(q.get("published") and br.poll_known_at(q)[0] == "day" for q in raw["_polls"])
+    assert "only polls with a recorded publication date" in raw["_method"]
+    # the earlier 11-poll file passed on two inferred dates (YouGov, AtlasIntel): refused, naming them
+    inferred = dict(raw, _polls=raw["_polls"] + [{"institute": "YouGov", "end": "2022-03-31", "published": None},
+                                                 {"institute": "Atlasintel", "end": "2022-04-06", "published": None}])
+    path = os.path.join(tempfile.mkdtemp(), "inferred.json")
+    json.dump(inferred, open(path, "w", encoding="utf-8"))
+    try:
+        br.load_polls(path)
+        raise AssertionError("a poll with only an inferred publication date was accepted")
+    except ValueError as e:
+        assert "YouGov (fieldwork end 2022-03-31, no recorded publication date)" in str(e)
+        assert "Atlasintel (fieldwork end 2022-04-06, no recorded publication date)" in str(e)
     old = dict(raw, _as_of="2022-04-08", _polls=raw["_polls"] + [{"institute": "Ifop", "end": "2022-04-08", "published": None}])
     path = os.path.join(tempfile.mkdtemp(), "old.json")
     json.dump(old, open(path, "w", encoding="utf-8"))
@@ -192,7 +207,7 @@ def test_poll_publication_is_checked_against_the_cutoff_instant():
         br.load_polls(path)
         raise AssertionError("a cutoff-day poll without a publication time was accepted")
     except ValueError as e:
-        assert "Ifop (fieldwork end 2022-04-08, public on 2022-04-09)" in str(e)
+        assert "Ifop (fieldwork end 2022-04-08, no recorded publication date)" in str(e)
 
 
 def test_replay_uses_the_live_model_fitted_on_pre_cutoff_polls():

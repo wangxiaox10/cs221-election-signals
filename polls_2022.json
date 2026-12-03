@@ -2,7 +2,7 @@
   "_source": "NSPPolls (github.com/nsppolls/nsppolls)",
   "_round": 1,
   "_as_of": "2022-04-07",
-  "_method": "round 1; fieldwork ending 7 days before 2022-04-07; best-matching hypothesis per poll; only polls with that same candidate line-up; latest poll per institute; weight 0.5^(age/5.0d) x sqrt(sample); only polls known by 2022-04-07: publication date from the source or the notice link (9 of 11 polls), else fieldwork end + 1 d",
+  "_method": "round 1; fieldwork ending 7 days before 2022-04-07; best-matching hypothesis per poll; only polls with that same candidate line-up; latest poll per institute; weight 0.5^(age/5.0d) x sqrt(sample); only polls known by 2022-04-07: publication date from the source or the notice link (9 of 9 polls), else fieldwork end + 1 d; only polls with a recorded publication date (none dated by the lag)",
   "_polls": [
     {
       "id": "20220330_0331_bva",
@@ -28,32 +28,6 @@
         "Marine Le Pen": 21.0,
         "Emmanuel Macron": 27.0,
         "Jean Lassalle": 2.5
-      }
-    },
-    {
-      "id": "20220328_0331_yg",
-      "institute": "YouGov",
-      "end": "2022-03-31",
-      "published": null,
-      "sample": 1288,
-      "round": 1,
-      "hypothesis": null,
-      "rolling": false,
-      "link": "http://www.commission-des-sondages.fr/notices/files/notices/2022/avril/9553-yougov-datapraxis-iv-presidentielles-avril-2022.pdf",
-      "weight": 13.6,
-      "shares": {
-        "Yannick Jadot": 6.0,
-        "Philippe Poutou": 1.0,
-        "Anne Hidalgo": 1.0,
-        "Nicolas Dupont-Aignan": 2.0,
-        "Valérie Pécresse": 8.0,
-        "Jean Lassalle": 3.0,
-        "Eric Zemmour": 9.0,
-        "Marine Le Pen": 25.0,
-        "Emmanuel Macron": 27.0,
-        "Fabien Roussel": 2.0,
-        "Nathalie Arthaud": 0.0,
-        "Jean-Luc Mélenchon": 15.0
       }
     },
     {
@@ -158,32 +132,6 @@
         "Fabien Roussel": 3.0,
         "Yannick Jadot": 5.0,
         "Valérie Pécresse": 8.0
-      }
-    },
-    {
-      "id": "20220404_0406_atl",
-      "institute": "Atlasintel",
-      "end": "2022-04-06",
-      "published": null,
-      "sample": 1892,
-      "round": 1,
-      "hypothesis": null,
-      "rolling": false,
-      "link": "https://cdn.atlasintel.org/cd03767f-0b01-4810-b2b8-7ad965f7942d.pdf",
-      "weight": 37.86,
-      "shares": {
-        "Jean Lassalle": 1.3,
-        "Emmanuel Macron": 27.8,
-        "Yannick Jadot": 5.0,
-        "Valérie Pécresse": 5.3,
-        "Jean-Luc Mélenchon": 18.6,
-        "Marine Le Pen": 21.3,
-        "Philippe Poutou": 0.4,
-        "Anne Hidalgo": 2.4,
-        "Nicolas Dupont-Aignan": 2.9,
-        "Nathalie Arthaud": 0.6,
-        "Eric Zemmour": 12.0,
-        "Fabien Roussel": 2.3
       }
     },
     {
@@ -293,15 +241,15 @@
   ],
   "_spread": {
     "Fabien Roussel": [
-      2.0,
+      2.5,
       3.5
     ],
     "Jean-Luc Mélenchon": [
-      15.0,
-      18.6
+      15.5,
+      17.5
     ],
     "Philippe Poutou": [
-      0.4,
+      1.0,
       1.5
     ],
     "Nicolas Dupont-Aignan": [
@@ -309,49 +257,49 @@
       3.0
     ],
     "Valérie Pécresse": [
-      5.3,
+      7.0,
       10.0
     ],
     "Eric Zemmour": [
       8.0,
-      12.0
+      11.0
     ],
     "Nathalie Arthaud": [
-      0.0,
+      0.5,
       1.0
     ],
     "Yannick Jadot": [
       4.0,
-      6.0
+      5.5
     ],
     "Anne Hidalgo": [
-      1.0,
+      2.0,
       2.5
     ],
     "Marine Le Pen": [
       20.0,
-      25.0
+      24.0
     ],
     "Emmanuel Macron": [
       25.0,
       28.0
     ],
     "Jean Lassalle": [
-      1.3,
+      2.0,
       3.0
     ]
   },
   "_excluded": [],
-  "Emmanuel Macron": 26.72,
-  "Marine Le Pen": 22.62,
-  "Jean-Luc Mélenchon": 16.79,
-  "Eric Zemmour": 9.54,
-  "Valérie Pécresse": 8.3,
-  "Yannick Jadot": 4.91,
-  "Fabien Roussel": 2.74,
-  "Jean Lassalle": 2.58,
-  "Nicolas Dupont-Aignan": 2.11,
+  "Emmanuel Macron": 26.57,
+  "Marine Le Pen": 22.68,
+  "Jean-Luc Mélenchon": 16.63,
+  "Eric Zemmour": 9.23,
+  "Valérie Pécresse": 8.72,
+  "Yannick Jadot": 4.85,
+  "Fabien Roussel": 2.84,
+  "Jean Lassalle": 2.74,
   "Anne Hidalgo": 2.04,
-  "Philippe Poutou": 0.97,
-  "Nathalie Arthaud": 0.63
+  "Nicolas Dupont-Aignan": 2.01,
+  "Philippe Poutou": 1.04,
+  "Nathalie Arthaud": 0.66
 }

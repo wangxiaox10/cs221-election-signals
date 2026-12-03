@@ -67,7 +67,7 @@ Add `--backend nli` for the semantic classifier. The report holds aggregates onl
 
 The tab reports each method's mean absolute error, rank correlation and per-candidate errors. It also says how the live estimate compares with polls alone, and what comment support adds.
 
-**Holdout.** Nothing is tuned on the 2022 result. The YouTube-only methods use the live defaults. The live estimate's α and β come from polls published before the cutoff, and `backtest_report.py` checks that every poll behind the average was public before the cutoff instant, 22:00 UTC on 8 April 2022. It compares a publication timestamp with the cutoff in UTC. A publication date alone counts only if it's 7 April or earlier, and a missing date is taken as fieldwork end + 1 day. It refuses (exit code 2) a file with any poll it can't place before the cutoff, a time without a time zone, no `_as_of`, or no `_polls` list.
+**Holdout.** Nothing is tuned on the 2022 result. The YouTube-only methods use the live defaults. The live estimate's α and β come from polls published before the cutoff, and `backtest_report.py` checks that every poll behind the average was public before the cutoff instant, 22:00 UTC on 8 April 2022. It compares a publication timestamp with the cutoff in UTC. A publication date alone counts only if it's 7 April or earlier. A poll with no recorded publication date never counts: a date inferred from fieldwork end isn't a record. It refuses (exit code 2) a file with any poll it can't place before the cutoff, a time without a time zone, no `_as_of`, or no `_polls` list.
 
 **Missing inputs.** When an input is missing, the method shows the reason instead of a number:
 - a candidate is absent from the polls;
@@ -341,7 +341,7 @@ Attention is not voting intention: controversy drives views. Treat shares as vis
 Use `--window-weeks` to choose a lookback of 1 to 12 whole weeks (default: 2). Use `--window DAYS` for a custom number of days. Both include polls ending on the cutoff and earliest lookback dates.
 
 ```powershell
-python polls.py --nsppolls --round 1 --as-of 2022-04-07 --window 7 --out polls_2022.json   # 2022, NSPPolls open data
+python polls.py --nsppolls --round 1 --as-of 2022-04-07 --window 7 --require-published --out polls_2022.json   # 2022 backtest reference
 python polls.py --csv polls_2027.csv --round 1 --window-weeks 4 --out polls.json                             # 2027, hand-maintained
 python test_polls.py
 ```
@@ -353,7 +353,7 @@ python test_polls.py
 - **Weighting.** Recency half-life (5 days by default) × √(respondents expressing a choice).
 - **Output.** Shares per candidate, plus `_polls` (the polls used, with links and weights), `_spread` (lowest and highest value per candidate) and `_method`.
 
-`polls_2022.json` is the reference for the final week before the 10 April 2022 first round: 11 polls, each from a different institute, all public by 7 April. The 2022 backtest fits on it, so it holds only polls verifiably public before the cutoff, 22:00 UTC on 8 April (`--as-of 2022-04-07`). NSPPolls gives publication dates but no times, so the polls fielded or first published on 8 April are left out: Cluster17, Elabe, Harris Interactive, Ifop, Ipsos and OpinionWay's 8 April waves, and BVA's poll of 7 April (notice dated 8 April). `backtest_report.py` refuses a file that lists any poll it can't place before the cutoff.
+`polls_2022.json` is the reference for the final week before the 10 April 2022 first round: 9 polls from 9 institutes, each with a recorded publication date of 7 April or earlier. The dates come from the date in each poll's Commission des sondages notice file name, and each row links its notice. The 2022 backtest fits on this file, so it holds only polls verifiably public before the cutoff, 22:00 UTC on 8 April. NSPPolls gives no publication times, so polls fielded or first published on 8 April are left out (`--as-of 2022-04-07`): Cluster17, Elabe, Harris Interactive, Ifop, Ipsos and OpinionWay's 8 April waves, and BVA's poll of 7 April. So are polls with no recorded publication date (`--require-published`), such as YouGov's of 31 March and AtlasIntel's of 6 April, rather than dating them by fieldwork end + 1 day. `backtest_report.py` refuses a file that lists any poll it can't place before the cutoff.
 
 
 **Snapshots as of a past date (#17).** For a snapshot "as of T", use `--as-of T` instead of `--before`. Only polls that were already published by T count, so a poll fielded before T but published after T can't leak in. When a poll became public is decided in this order:

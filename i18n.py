@@ -477,16 +477,16 @@ MESSAGES: dict[str, dict[str, str]] = {
         "（向均值收缩的支持度 ÷ 平均支持度）<sup>β</sup>，其中 α = {alpha}、β = {beta} 预先固定，伪评论者 {prior} 位。"
         "所有方法都在正式候选人上重新归一化为 100%；没有视频的候选人份额为 0。"),
     "hist.how.polls_baseline": _m(
-        "<b>Sondages seuls (référence).</b> Moyenne pondérée de {n} sondages du premier tour déjà publiés la veille "
-        "du seuil, avec un terrain dans la semaine précédente (état au {as_of}, {file}) : mêmes candidats dans chaque "
-        "sondage, dernier sondage par institut, poids selon l'ancienneté et la taille de l'échantillon. Les sondages "
-        "du 8 avril sont exclus : sans heure de publication, rien ne montre qu'ils sont sortis avant le seuil.",
-        "<b>Polls only (baseline).</b> Weighted average of {n} first-round polls already public the day before the "
-        "cutoff, with fieldwork in the preceding week (as of {as_of}, {file}): the same candidates in every poll, the "
-        "latest poll per institute, weighted by age and sample size. Polls from 8 April are left out: without a "
-        "publication time, nothing shows they came out before the cutoff.",
-        "<b>仅民调（基准）。</b>截止前一天已发布、实地调查在此前一周内的 {n} 份第一轮民调的加权平均（截至 {as_of}，{file}）："
-        "每份民调候选人相同，每家机构取最新一份，按时效和样本量加权。4月8日的民调被排除：没有发布时间，无法证明其在截止前发布。"),
+        "<b>Sondages seuls (référence).</b> Moyenne pondérée de {n} sondages du premier tour dont la publication est "
+        "datée au plus tard la veille du seuil, avec un terrain dans la semaine précédente (état au {as_of}, {file}) : mêmes candidats dans chaque "
+        "sondage, dernier sondage par institut, poids selon l'ancienneté et la taille de l'échantillon. Sont exclus "
+        "les sondages du 8 avril (sans heure de publication) et ceux sans date de publication connue.",
+        "<b>Polls only (baseline).</b> Weighted average of {n} first-round polls with a recorded publication date "
+        "by the day before the cutoff, with fieldwork in the preceding week (as of {as_of}, {file}): the same candidates in every poll, the "
+        "latest poll per institute, weighted by age and sample size. Polls from 8 April (no publication time) and "
+        "polls without a recorded publication date are left out.",
+        "<b>仅民调（基准）。</b>有记录的发布日期不晚于截止前一天、实地调查在此前一周内的 {n} 份第一轮民调的加权平均（截至 {as_of}，{file}）："
+        "每份民调候选人相同，每家机构取最新一份，按时效和样本量加权。4月8日的民调（无发布时间）以及没有记录发布日期的民调均被排除。"),
     "hist.how.combined": _m(
         "<b>L'estimation du direct, rejouée.</b> Même formule que l'onglet en direct : attention<sup>α</sup> × "
         "(soutien ramené vers la moyenne ÷ soutien moyen)<sup>β</sup>, avec α et β ajustés sur ces sondages "
