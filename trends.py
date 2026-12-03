@@ -433,13 +433,17 @@ def payload(history: str = HISTORY, log: str = PREDICTIONS, polls_csv: str = POL
 
 
 def build(html_path: str, summary_path: str, history: str = HISTORY, log: str = PREDICTIONS,
-          polls_csv: str = POLLS_CSV, backtest: str | None = None) -> dict:
+          polls_csv: str = POLLS_CSV, backtest: str | None = None, outlook_path: str | None = None) -> dict:
     """Write the dashboard and summary.json from stored data only (no API calls)."""
     from backtest_report import load_report
     from dashboard import build_history_dashboard
     P = payload(history, log, polls_csv)
     now = datetime.now(timezone.utc)
-    html = build_history_dashboard(P, load_report(backtest), now.strftime("%Y-%m-%d %H:%M UTC"))
+    outlook = None
+    if outlook_path:
+        with open(outlook_path, encoding="utf-8") as f:
+            outlook = json.load(f)
+    html = build_history_dashboard(P, load_report(backtest), now.strftime("%Y-%m-%d %H:%M UTC"), outlook=outlook)
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(html)
     import trend_history as th
@@ -480,6 +484,7 @@ def main(argv=None) -> int:
     b.add_argument("--log", default=PREDICTIONS)
     b.add_argument("--polls-csv", default=POLLS_CSV)
     b.add_argument("--backtest", help="saved backtest report for the Historical tab")
+    b.add_argument("--outlook", help="saved chart data for the 2027 outlook")
     u = sub.add_parser("publications", help="merge publication records; record a successful deploy")
     u.add_argument("--publications", default=PUBLICATIONS)
     u.add_argument("--log", default=PREDICTIONS)
@@ -509,7 +514,7 @@ def main(argv=None) -> int:
               + (f" at {args.record_at}" if at else "") + f"; {r['known']} known, {r['dropped']} expired", file=sys.stderr)
         return 0
     if args.cmd == "dashboard":
-        sm = build(args.html, args.summary, args.history, args.log, args.polls_csv, args.backtest)
+        sm = build(args.html, args.summary, args.history, args.log, args.polls_csv, args.backtest, args.outlook)
         print(f"dashboard from {len(sm['complete_weeks'])} complete week(s) → {args.html}", file=sys.stderr)
         return 0
     P = payload(args.history, args.log, args.polls_csv)

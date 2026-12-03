@@ -478,7 +478,7 @@ The YouTube API Services [Developer Policies](https://developers.google.com/yout
 
 ## Stance trends and direction calls on the dashboard (#34)
 
-The published dashboard is built **only from stored data**, so a deploy never calls the YouTube API. The data is the weekly totals and logged calls in `history/` and the polls in `polls_2027.csv`:
+The published dashboard is built **only from stored data**. The Stance trends workflow saves the weekly totals and logged calls before collecting the rolling 30-day outlook. It uploads only the public outlook chart data in a separate two-day artifact. If that refresh fails, the Dashboard workflow can use the latest unexpired outlook without losing weekly history. With no saved outlook, the current site stays online. Run Stance trends before the first deploy with this layout to create the outlook snapshot.
 
 ```powershell
 python pipeline.py --from-history          # what the Dashboard workflow publishes
@@ -488,6 +488,7 @@ python trends.py show                       # this week's calls and the track re
 The page is in English by default, with French and Simplified Chinese one click away. Its text comes from the shared catalog in `i18n.py`.
 
 **What the "2027 outlook" tab shows in this mode:**
+- **Outlook charts:** the 7-, 14- or 30-day YouTube attention ranking and chart, channel coverage, influential videos, comment stance, and poll comparisons when the necessary data is available. The weekly support section below has its own date labels and notes for missing weeks.
 - **Commenters per candidate:** the ranking by unique commenters over the last 1, 2 or 4 weeks (the *Period* selector), ending at the latest finished week. A commenter counts once per candidate and week. Only **complete** weeks count. A week in the range that was never collected, had collection gaps (`incomplete`) or is unverified (`dates_only`) is left out and named on the page.
 - **Who is going up, who is going down:** each candidate's change in shrunk support share between two **consecutive** complete weeks. It's up or down beyond ±3 points. With fewer than 20 commenters taking a side in either week, the data counts as insufficient. If last week, or the week before, isn't complete, the page says there's no call this week and which week blocks it, and shows the latest consecutive pair. Next to it are small weekly charts per candidate. The current week is shown as provisional, and a week that isn't complete breaks the line.
 - **Our calls vs the latest poll:** each Monday, when the week that just ended and the week before are both complete, `trends.py predict` logs that week's up/down/stable calls to `history/predictions.jsonl`. A call counts as public only from the first successful deploy that shows it: the Dashboard workflow records that time (`history/publications.jsonl`) after the deploy succeeds. Each set of calls is checked against the first poll whose fieldwork **starts after the day it went public** (Paris time). Until then the page says the calls go live with this update, and they can't be scored. It's compared with the same polling firm's previous poll with the same candidates, and a move counts beyond ±1 point. Two baselines are scored on the same calls:

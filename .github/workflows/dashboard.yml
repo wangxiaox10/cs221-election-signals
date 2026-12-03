@@ -1,9 +1,8 @@
 # Build the election dashboard and publish it on Cloudflare (#13).
 #
-# The page is built only from stored data (#34): the weekly stance totals and the logged direction
-# calls, downloaded from the "Stance trends" workflow's stance-history artifact, and the polls in
-# polls_2027.csv. Publishing makes no YouTube API calls and pushes nothing. It runs after each
-# successful "Stance trends" run, daily as a fallback, and on demand. A run that fails, falls in an
+# The page uses the "Stance trends" workflow's outlook-snapshot and stance-history artifacts,
+# plus polls_2027.csv. Publishing makes no YouTube API calls. It runs after each successful
+# "Stance trends" run, daily as a fallback, and on demand. A run that fails, falls in an
 # election blackout window or comes after the project end deploys nothing, so the last good dashboard
 # stays online. GitHub e-mails the maintainer when a scheduled run fails.
 #
@@ -135,7 +134,7 @@ jobs:
           if [ -n "$run_id" ]; then
             gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name stance-history --dir history
           else
-            echo "no stance history artifact: the page shows its empty states"
+            echo "no stance history artifact found"
           fi
           # deploys since that collection may have published calls: their first-publication times
           pub_run=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=call-publications&per_page=100" |
@@ -148,9 +147,30 @@ jobs:
           fi
           python trends.py publications --merge "$RUNNER_TEMP/pub/publications.jsonl"
 
-      - name: Build the dashboard from the stored weekly totals (no API calls)
-        # run.log stays on the runner: nothing from runs/ or history/ is uploaded except the site
-        run: python pipeline.py --from-history --runs-dir runs --keep-days 0
+      - name: Download the latest unexpired outlook
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        shell: bash
+        run: |
+          outlook_run=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/actions/artifacts?name=outlook-snapshot&per_page=100" |
+            jq -sr --arg branch "$DEFAULT_BRANCH" --arg repo "$REPOSITORY_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch
+                and (.workflow_run.head_repository_id | tostring) == $repo)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$outlook_run" ]; then
+            gh run download "$outlook_run" --repo "$GITHUB_REPOSITORY" --name outlook-snapshot --dir history
+          fi
+
+      - name: Build the dashboard from the stored outlook and weekly totals (no API calls)
+        # Keep the last published site if the outlook has not been collected yet.
+        run: |
+          if [ ! -s history/outlook.json ]; then
+            echo "::error::No saved 2027 outlook. Run the Stance trends workflow first."
+            exit 1
+          fi
+          python pipeline.py --from-history --runs-dir runs --keep-days 0
 
       - name: Validate and assemble the public site
         id: publish

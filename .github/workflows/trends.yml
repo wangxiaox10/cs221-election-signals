@@ -10,8 +10,8 @@
 # run's artifact, each week's lines are removed 4 weeks (28 days) after their data was collected, and
 # it is saved again as an artifact that expires after 2 days (trend_history.ARTIFACT_DAYS). The calls
 # log travels in the same artifact, and each call is removed 4 weeks after it was made. Nothing is
-# committed, and no comments, commenter ids or video data leave the runner. A successful run
-# triggers the Dashboard workflow.
+# committed. Only weekly totals, calls and the public outlook chart data leave the runner.
+# A successful run triggers the Dashboard workflow.
 #
 # Needs YOUTUBE_API_KEY in the "production" environment.
 name: Stance trends
@@ -91,7 +91,7 @@ jobs:
       - name: Log the calls of the week that just ended (once; calls older than 4 weeks are removed)
         run: python trends.py predict
 
-      - name: Keep the history and the calls for the next run
+      - name: Keep the history and calls for the next run
         uses: actions/upload-artifact@v4
         with:
           name: stance-history
@@ -101,3 +101,44 @@ jobs:
             history/publications.jsonl
           retention-days: 2
           if-no-files-found: error
+
+      - name: Collect and save the 2027 outlook charts
+        id: outlook
+        # The weekly history is already saved. A collection failure can use the previous outlook.
+        continue-on-error: true
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          python pipeline.py --stance --runs-dir "$RUNNER_TEMP/outlook-runs"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import publish
+
+          run = Path(os.environ["RUNNER_TEMP"]) / "outlook-runs" / "latest"
+          _, _, dashboard = publish.validate_run(run)
+          windows = dashboard["windows"]
+          if not any(window.get("n_videos", 0) for window in windows.values()):
+              raise SystemExit("No videos matched the outlook")
+          snapshot = json.dumps({"windows": windows}, ensure_ascii=False)
+          problems = publish.scan("outlook.json", snapshot)
+          if problems:
+              raise SystemExit("; ".join(problems))
+          (Path(os.environ["RUNNER_TEMP"]) / "outlook.json").write_text(snapshot, encoding="utf-8")
+          PY
+
+      - name: Keep the new outlook snapshot
+        id: outlook_artifact
+        if: steps.outlook.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: outlook-snapshot
+          path: ${{ runner.temp }}/outlook.json
+          retention-days: 2
+          if-no-files-found: error
+
+      - name: Report when the outlook did not refresh
+        if: steps.outlook.outcome == 'failure' || steps.outlook_artifact.outcome == 'failure'
+        run: echo "Weekly history saved. Dashboard will use the latest unexpired outlook snapshot if available." >> "$GITHUB_STEP_SUMMARY"

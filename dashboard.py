@@ -177,10 +177,8 @@ WINDOW_KEYS = {"7": "tr.period.1", "14": "tr.period.2", "30": "tr.period.4"}   #
 
 
 def build_history_dashboard(trends: dict, backtest=None, generated_at: str | None = None,
-                            default_window: str = "30") -> str:
-    """The published dashboard, built only from stored data (#34): the commenter ranking per number of
-    complete weeks, the stance trends and direction calls (trends.payload), and the Historical tab.
-    In English by default, French and Simplified Chinese one click away, like build_dashboard (#38)."""
+                            default_window: str = "30", outlook: dict | None = None) -> str:
+    """Render the saved outlook charts, weekly stance trends and the Historical tab."""
     from datetime import date, datetime, time
     import trend_history as th
     if backtest is None:
@@ -194,13 +192,20 @@ def build_history_dashboard(trends: dict, backtest=None, generated_at: str | Non
             last = datetime.combine(date.fromisoformat(r["span"][-1]), time(0), tzinfo=th.PARIS)
             start, end = th._iso(first), th._iso(th.week_end(last))
         windows[w] = {"kind": "commenters", "days": int(w), "start": start, "end": end, **r}
-    data = {"title": None, "windows": windows, "default_window": default_window, "backtest": backtest,
-            "trends": trends, "window_keys": WINDOW_KEYS, "meta": {"generated_at": generated_at or ""},
+    outlook_windows = (outlook or {}).get("windows") or {}
+    data = {"title": None, "windows": outlook_windows or windows, "default_window": default_window,
+            "backtest": backtest, "trends": trends, "meta": {"generated_at": generated_at or ""},
             "demo": False}
+    if outlook_windows:
+        data["trend_windows"] = windows
+        data["trend_window_keys"] = WINDOW_KEYS
+    else:
+        data["window_keys"] = WINDOW_KEYS
+    outlook_meta = outlook_windows.get(default_window, {}).get("meta")
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     catalog = json.dumps(i18n.catalog(), ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", _html.escape(i18n.t("title", i18n.DEFAULT))).replace("__LANG__", i18n.DEFAULT)
-            .replace("__POLL_REFERENCE__", "")
+            .replace("__POLL_REFERENCE__", render_poll_reference(outlook_meta))
             .replace("__SIGNUP__", signup.render_card(lang=i18n.DEFAULT))
             .replace("__I18N__", catalog).replace("__DATA__", payload))
 
@@ -215,20 +220,24 @@ const rate = (x) => x == null ? '—' : pct(100*x, 0);
 const weekOf = (w) => t('tr.week_of', {d: dayShort(w)});
 const weekList = (ws) => (ws || []).map(dayShort).join(', ') || '—';
 
-function renderCommenters(D){
-  const app = document.getElementById('app');
-  { const keep = document.getElementById('poll-reference'); if (keep) document.getElementById('static-cards').appendChild(keep); }
-  app.innerHTML = '';
+function renderCommenters(D, section){
+  const app = section || document.getElementById('app');
+  if (!section) {
+    const keep = document.getElementById('poll-reference');
+    if (keep) document.getElementById('static-cards').appendChild(keep);
+    app.innerHTML = '';
+  }
+  const drawOutlook = section ? CURRENT_DRAW : null;
   const T = ALL.trends || {}, R = D.rows || [];
   app.appendChild($(`<div><p class="sub">${t('tr.generated', {at: esc((ALL.meta||{}).generated_at || '')})}</p></div>`));
   app.appendChild($(`<div class="banner" id="not-from-youtube">${t('tr.banner')} ${t('tr.disclosure')}</div>`));
   const out = Object.entries(D.left_out || {});
-  if (D.state === 'empty') app.appendChild($(`<div class="banner" id="window-empty">${t('tr.window.empty')}</div>`));
-  else if (D.state === 'partial') app.appendChild($(`<div class="banner" id="window-partial">${t('tr.window.partial', {k: D.reason.complete, n: D.reason.of})}${out.length ? ' ' + t('tr.window.left_out', {weeks: out.map(([w, c]) => `${esc(dayShort(w))} (${t('tr.cov.' + c)})`).join(', ')}) : ''}</div>`));
+  if (D.state === 'empty') app.appendChild($(`<div class="banner" id="${section ? 'weekly-window-empty' : 'window-empty'}">${t('tr.window.empty')}</div>`));
+  else if (D.state === 'partial') app.appendChild($(`<div class="banner" id="${section ? 'weekly-window-partial' : 'window-partial'}">${t('tr.window.partial', {k: D.reason.complete, n: D.reason.of})}${out.length ? ' ' + t('tr.window.left_out', {weeks: out.map(([w, c]) => `${esc(dayShort(w))} (${t('tr.cov.' + c)})`).join(', ')}) : ''}</div>`));
   const cur = T.current_week, curTot = cur ? Object.values(T.series || {}).reduce((s, xs) => s + ((xs.find(p => p.week === cur) || {}).commenters || 0), 0) : 0;
   const tiles = $(`<div class="tiles"></div>`); app.appendChild(tiles);
   const add = (k, v, n, id) => tiles.appendChild($(`<div class="tile"${id?` id="${id}"`:''}><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n||''}</div></div>`));
-  if (R[0]) add(t('tr.tile.lead'), esc(R[0].candidate), t('tr.tile.lead_n', {v: pct(R[0].share)}), 'lead');
+  if (R[0]) add(t('tr.tile.lead'), esc(R[0].candidate), t('tr.tile.lead_n', {v: pct(R[0].share)}), section ? 'commenter-lead' : 'lead');
   add(t('tr.tile.total'), fmtN(D.total || 0), t('tr.tile.total_n', {n: (D.weeks||[]).length, weeks: weekList(D.weeks)}));
   add(t('tr.tile.current'), cur ? int(curTot) : '—', cur ? t('tr.tile.current_n', {d: dayShort(cur)}) : t('tr.tile.current_none'), 'current-week');
   const card = (id, h, sub, parent=app) => { const c = $(`<div class="card" id="${id}"><h2>${h}</h2><p class="sub">${sub}</p><div class="chart"></div></div>`); parent.appendChild(c); return c.querySelector('.chart'); };
@@ -248,8 +257,9 @@ function renderCommenters(D){
       hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(r.candidate)}</b>${t('tr.cshare.tip', {n: int(r.commenters), v: pct(r.share), lo: fmt(r.ci90[0]), hi: fmt(r.ci90[1]), e: int(r.expressed), s: share(r.support_share)})}`));
       hit.addEventListener('mouseleave',hideTip); });
   }
-  CURRENT_DRAW = () => { if (cShare) drawCShare(cShare); draws.forEach(f => f()); };
-  CURRENT_DRAW();
+  const drawCommenters = () => { if (cShare) drawCShare(cShare); draws.forEach(f => f()); };
+  CURRENT_DRAW = () => { if (drawOutlook) drawOutlook(); drawCommenters(); };
+  drawCommenters();
 }
 
 function renderTrendCards(app, card){
@@ -824,7 +834,20 @@ function show(){
                          end: `<b id="win-end" data-iso="${esc(end || '')}">${esc(dt(end))}</b>`, label: t(TAB === 'live' ? 'window.end.live' : 'window.end.hist')})
     : t('window.unavailable', {n: esc(WIN)});
   hideTip();
-  if (TAB === 'live') renderLive(W); else renderHist(BT, WIN);
+  if (TAB === 'live') {
+    renderLive(W);
+    const weekly = (ALL.trend_windows || {})[WIN];
+    if (weekly) {
+      const label = t(ALL.trend_window_keys[WIN]);
+      const dates = weekly.start ? t('tr.window.dates', {
+        label, start: esc(dt(weekly.start)), end: esc(dt(weekly.end))
+      }) : t('tr.window.none', {label});
+      const section = $(`<section id="weekly-stance" aria-labelledby="weekly-stance-title">
+        <h2 id="weekly-stance-title">${t('tr.section')}</h2><p class="sub">${dates}</p></section>`);
+      document.getElementById('app').appendChild(section);
+      renderCommenters(weekly, section);
+    }
+  } else renderHist(BT, WIN);
 }
 document.getElementById('tab-live').addEventListener('click', ()=>{ TAB = 'live'; syncUrl('#perspectives'); show(); });
 document.getElementById('tab-hist').addEventListener('click', ()=>{ TAB = 'hist'; syncUrl('#historique'); show(); });

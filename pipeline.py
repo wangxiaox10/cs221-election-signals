@@ -5,7 +5,7 @@ pipeline.py — run the whole analysis with one command and get a dashboard.
     python pipeline.py --stance --open        # also fetch comments and add the support ranking
     python pipeline.py --stance --stance-backend nli --open   # same, with the zero-shot NLI classifier
     python pipeline.py --no-collect           # re-rank the latest collection without calling the API
-    python pipeline.py --from-history         # the published page, from the stored weekly totals only (#34)
+    python pipeline.py --from-history         # the published page, from stored outlook and weekly data
 
 The dashboard has two tabs, the 2027 outlook and Historical Backtests, and a 7/14/30-day lookback
 selector. The Historical tab reads the saved report backtests/pres2022.json (backtest_report.py)
@@ -159,11 +159,10 @@ def main(argv=None) -> int:
                     help="delete run folders older than this many days, 0 to keep all (default 30)")
     ap.add_argument("--open", action="store_true", help="open the dashboard in the browser when done")
     ap.add_argument("--from-history", action="store_true",
-                    help="build the dashboard from the stored weekly totals only (history/, #34): no API calls, "
-                         "commenter ranking, stance trends and direction calls; this is what the site publishes")
+                    help="build the published dashboard with no API calls, using saved outlook charts and weekly trends")
     ap.add_argument("--history-dir", type=Path, default=ROOT / "history",
                     help="with --from-history: folder holding stance_weekly.jsonl, predictions.jsonl and "
-                         "publications.jsonl (default: history/)")
+                         "publications.jsonl and optionally outlook.json (default: history/)")
     ap.add_argument("--backtest", type=Path, default=ROOT / "backtests" / "pres2022.json",
                     help="saved historical backtest for the Historical tab (default backtests/pres2022.json)")
     args = ap.parse_args(argv)
@@ -215,7 +214,7 @@ def main(argv=None) -> int:
     # 1. videos
     videos = run_dir / "videos.json"
     if args.from_history:
-        r.skip("collect", "building from the stored weekly totals (history/)")
+        r.skip("collect", "using saved outlook charts and weekly totals (history/)")
     elif collect:
         ok = r.step("collect", ["run_ranker.py", "--days", str(args.days), "--save", str(videos)])
     else:
@@ -259,6 +258,9 @@ def main(argv=None) -> int:
         trend_args = ["trends.py", "dashboard", "--html", str(dashboard), "--summary", str(summary_path),
                       "--history", str(args.history_dir / "stance_weekly.jsonl"),
                       "--log", str(args.history_dir / "predictions.jsonl")]
+        outlook = args.history_dir / "outlook.json"
+        if outlook.is_file():
+            trend_args += ["--outlook", str(outlook)]
         if args.backtest and Path(args.backtest).is_file():
             trend_args += ["--backtest", str(args.backtest)]
         ok = r.step("trends", trend_args)
