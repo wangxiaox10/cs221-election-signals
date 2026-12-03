@@ -15,11 +15,23 @@ export function setup({ enabled = "true", now = new Date("2026-12-10T12:00:00Z")
   const DB = makeD1(hooks);
   const env = { DB, SIGNUP_ENABLED: enabled, ...SECRETS, ...extraEnv,
     ASSETS: { fetch: async (req) => new Response(`asset ${new URL(req.url).pathname}`) } };
+  // Fake Resend. `provider.reply(mail)` may return a status or throw; like the real API, a repeat
+  // Idempotency-Key that already succeeded is accepted without delivering again (`delivered` counts
+  // what would actually reach inboxes).
+  const delivered = [], keysDone = new Set();
+  const provider = { reply: () => (resendOk ? 200 : 500) };
   const deps = {
     now: () => clock.now,
     fetch: async (url, init) => {
-      sent.push({ url, init, body: JSON.parse(init.body) });
-      return new Response("{}", { status: resendOk ? 200 : 500 });
+      const mail = { url, init, body: JSON.parse(init.body), key: init.headers["Idempotency-Key"] || null };
+      sent.push(mail);
+      if (mail.key && keysDone.has(mail.key)) return new Response("{}", { status: 200 });
+      const status = provider.reply(mail);                  // may throw (network error, crash…)
+      if (status < 300) {
+        delivered.push(mail);
+        if (mail.key) keysDone.add(mail.key);
+      }
+      return new Response("{}", { status });
     },
   };
   const origError = console.error;
@@ -40,7 +52,7 @@ export function setup({ enabled = "true", now = new Date("2026-12-10T12:00:00Z")
     body: new URLSearchParams({ token, lang }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: ORIGIN } });
   const restore = () => { console.error = origError; };
-  return { env, sent, logs, clock, DB, hooks, call, subscribe, row, tokenFrom, confirmPost, restore };
+  return { env, deps, provider, delivered, sent, logs, clock, DB, hooks, call, subscribe, row, tokenFrom, confirmPost, restore };
 }
 
 export const later = (d, ms) => new Date(d.getTime() + ms);

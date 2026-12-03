@@ -5,6 +5,7 @@
 #   DEPLOY_URL  URL reported by wrangler-action (may be empty)
 #   CUTOFF, REASON
 #   DIGEST      digest edition id (#29), or the digest step's outcome when none was built
+#   SEND        the Worker's answer to the upload (#30): queued, exists, test_sent, sending_disabled…
 # Writes to $GITHUB_STEP_SUMMARY (stdout when unset). Exits 1 only when a deploy was attempted
 # and didn't succeed, so a successful deployment is reported, and shown, as successful.
 set -euo pipefail
@@ -35,5 +36,6 @@ fi
   echo "- data cutoff: ${CUTOFF:-n/a}"
   if [ -n "${REASON:-}" ]; then echo "- reason: ${REASON}"; fi
   if [ -n "${DIGEST:-}" ]; then echo "- digest edition: ${DIGEST}"; fi
+  if [ -n "${SEND:-}" ]; then echo "- digest send: ${SEND}"; fi
 } >> "$out"
 exit "$code"

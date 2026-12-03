@@ -108,7 +108,7 @@ Collected videos, comments, stance labels and `run.log` never leave the runner, 
 
 ### Weekly digest signup (#27)
 
-Visitors can sign up for a weekly e-mail digest from the card at the bottom of the dashboard. Signup uses double opt-in: the visitor asks, receives a link, and confirms. Unsubscribing and data deletion are described below (#28). Sending the digest (#30) comes later.
+Visitors can sign up for a weekly e-mail digest from the card at the bottom of the dashboard. Signup uses double opt-in: the visitor asks, receives a link, and confirms. Unsubscribing and data deletion (#28) and sending the digest (#30) are described below.
 
 **How it works.** `worker/index.js` runs only for `/api/*`; every other path is served from `site/public` as before.
 - `POST /api/subscribe` validates the address and stores it as `pending`. It then sends a confirmation link through Resend. The link is valid for 48 hours.
@@ -145,6 +145,10 @@ Visitors can sign up for a weekly e-mail digest from the card at the bottom of t
    npx wrangler secret put DIGEST_REPLY_TO --env production      # optional, a monitored mailbox: the privacy note says to reply for deletion requests
    npx wrangler secret put SUBSCRIBER_HASH_KEY --env production  # 32+ random bytes, e.g. python -c "import secrets; print(secrets.token_urlsafe(32))"
    npx wrangler secret put UNSUBSCRIBE_SECRET --env production   # another 32+ random bytes (#28)
+   npx wrangler secret put DIGEST_ADMIN_TOKEN --env production   # 32+ random bytes (#30); also a GitHub secret
+   npx wrangler secret put RESEND_WEBHOOK_SECRET --env production  # from the Resend webhook (#30), starts with whsec_
+   npx wrangler secret put DIGEST_TEST_RECIPIENT --env production  # your address, for test sends (#30)
+   npx wrangler secret put DIGEST_REPORT_TO --env production     # optional: where the per-edition counts go (default DIGEST_REPLY_TO)
    npx wrangler secret put SIGNUP_TEST_ADDRESSES --env production  # your test address(es), comma-separated
    ```
    Don't change `SUBSCRIBER_HASH_KEY` once people have subscribed. Address lookups depend on it.
@@ -176,6 +180,43 @@ The privacy note (`/privacy`, linked from the signup form and every digest) stat
 ```powershell
 npx wrangler d1 execute DB --remote --env production --command "DELETE FROM subscribers; DELETE FROM rate_limits"
 ```
+
+### Sending the digest (#30)
+
+Subscriber addresses never leave Cloudflare. After a successful weekly deploy, the workflow uploads the edition built by `digest.py` (`scripts/upload_edition.py`, authenticated with the `DIGEST_ADMIN_TOKEN` GitHub secret). The Worker then sends it.
+
+**How an edition is sent.**
+- `POST /api/admin/editions` stores the edition in D1. Uploading the same `edition_id` again changes nothing.
+- A Cron Trigger runs every 5 minutes and sends the next batch: 40 e-mails per run, or `DIGEST_BATCH`.
+- Each subscriber gets the edition in the language they chose, with their own unsubscribe and privacy links and the one-click `List-Unsubscribe` headers.
+- People who confirm after the upload get the next edition, not this one.
+
+**Exactly once.**
+- Before each e-mail, the sender claims the pair (edition, subscriber) in the `sends` table. Only the run that wins the claim sends.
+- If a run crashes after the provider accepted an e-mail, its claim goes stale after 15 minutes. The pair is then retried with the same Resend `Idempotency-Key`, so the provider drops the duplicate.
+- Provider errors are retried with backoff (10 minutes, doubling) up to 5 attempts. A 4xx answer (other than 429) fails at once.
+- When an edition is finished, `DIGEST_REPORT_TO` (or `DIGEST_REPLY_TO`) gets the counts: sent and failed. Never addresses.
+
+**Bounces and complaints.** In Resend › Webhooks, add `https://election.xiaowang.dev/api/webhooks/resend` with the events `email.bounced` and `email.complained`, then store its signing secret as `RESEND_WEBHOOK_SECRET`. A hard bounce or a complaint unsubscribes the address and deletes it.
+
+**When nothing is sent.**
+- No upload when the run failed, or when `publish.py` returned paused or archived.
+- The Worker re-checks `site/config.json`: it refuses uploads during a blackout and after `project_end`, and cancels any queued edition when the silence starts.
+- `DIGEST_SEND_ENABLED` in `wrangler.jsonc` is the send switch, separate from the signup switch. It ships as `"false"`.
+
+**Manual runs.** Actions › Dashboard › Run workflow lets you pick `send`:
+- `none` (the default) sends nothing;
+- `test` sends the edition in every language to `DIGEST_TEST_RECIPIENT` only, and stores nothing (it works while the switch is off);
+- `all` sends to every confirmed subscriber.
+
+The job summary shows the Worker's answer (`queued`, `exists`, `test_sent`, `sending_disabled`…), never an address.
+
+**End-to-end test** (do this before opening signup or sending to anyone):
+1. With `SIGNUP_ENABLED` and `DIGEST_SEND_ENABLED` both `"false"`, sign up with an address listed in `SIGNUP_TEST_ADDRESSES`, and confirm.
+2. Run the workflow with `send: test`. Check the three test e-mails arrive and look right.
+3. Set `DIGEST_SEND_ENABLED` to `"true"`, deploy, and run with `send: all`. Only your confirmed test address exists, so you get exactly one copy. Run it again: the answer is `exists`, and nothing more arrives.
+4. Use the e-mail's unsubscribe link (or your mail client's unsubscribe button). Then check the row: `npx wrangler d1 execute DB --remote --env production --command "select status, email = '' as deleted from subscribers"`.
+5. Only then set `SIGNUP_ENABLED` to `"true"`.
 
 **Tests.** `node --test --no-warnings 'worker/test/*.test.mjs'` needs Node 22+. It runs the API against a D1 test double on `node:sqlite` with the real migrations. It covers signup to confirmation, expired, invalid and reused tokens, duplicates, rate limits, the switch and the calendar. `test_signup.py` checks the form, the privacy note and the publish checks. With `jsdom` installed, it also drives the form in all three languages. The workflow runs the Worker tests before every deployment.
 

@@ -8,8 +8,9 @@
 //   npx wrangler deploy --env production   # https://election.xiaowang.dev
 //
 // Secrets (npx wrangler secret put NAME --env production): RESEND_API_KEY, DIGEST_FROM,
-// SUBSCRIBER_HASH_KEY, UNSUBSCRIBE_SECRET, and optionally DIGEST_REPLY_TO and
-// SIGNUP_TEST_ADDRESSES. See README.
+// SUBSCRIBER_HASH_KEY, UNSUBSCRIBE_SECRET, DIGEST_ADMIN_TOKEN, RESEND_WEBHOOK_SECRET,
+// DIGEST_TEST_RECIPIENT, and optionally DIGEST_REPLY_TO, DIGEST_REPORT_TO, SIGNUP_TEST_ADDRESSES.
+// See README.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "election-dashboard",
@@ -30,10 +31,12 @@
       "routes": [{ "pattern": "election.xiaowang.dev", "custom_domain": true }],
       // Public signup switch, independent of the weekly send (#30). Keep "false" until signup,
       // confirmation, test delivery and unsubscribe are verified with SIGNUP_TEST_ADDRESSES.
-      "vars": { "SIGNUP_ENABLED": "false" },
-      // #28: daily purge of expired unconfirmed rows, and of every subscriber row once
-      // project_end + digest.purge_days_after_end (site/config.json) has passed
-      "triggers": { "crons": ["23 3 * * *"] },
+      // Weekly sends (#30) have their own switch: keep "false" until the end-to-end test with
+      // DIGEST_TEST_RECIPIENT (README) has passed. Test sends work while it is off.
+      "vars": { "SIGNUP_ENABLED": "false", "DIGEST_SEND_ENABLED": "false" },
+      // "23 3 * * *": daily purge (#28; must match PURGE_CRON in worker/index.js).
+      // "*/5 * * * *": send the next batch of a queued digest edition (#30).
+      "triggers": { "crons": ["23 3 * * *", "*/5 * * * *"] },
       "d1_databases": [
         {
           "binding": "DB",

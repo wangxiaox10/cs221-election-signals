@@ -179,7 +179,9 @@ def test_deploy_config_and_workflow():
     prod = cfg["env"]["production"]
     assert [d["binding"] for d in prod["d1_databases"]] == ["DB"]
     assert prod["vars"]["SIGNUP_ENABLED"] == "false"                    # public signup off by default
-    assert len(prod["triggers"]["crons"]) == 1                          # #28: daily purge
+    assert prod["triggers"]["crons"] == ["23 3 * * *", "*/5 * * * *"]    # #28 purge, #30 sender
+    assert prod["vars"]["DIGEST_SEND_ENABLED"] == "false"               # weekly sends off by default
+    assert 'const PURGE_CRON = "23 3 * * *"' in (root / "worker" / "index.js").read_text(encoding="utf-8")
     assert cfg["env"]["production"]["routes"] == [{"pattern": "election.xiaowang.dev", "custom_domain": True}]
     assert set(cfg["env"]) == {"production"}
     assert cfg["env"]["production"]["workers_dev"] is False

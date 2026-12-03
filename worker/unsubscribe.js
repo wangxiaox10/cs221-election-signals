@@ -101,7 +101,7 @@ export async function purge(env, now, cfg = config) {
   if (now >= purgeDate(cfg)) {
     const counts = {};
     // every table holding subscriber-derived data; later migrations add theirs here
-    for (const table of ["subscribers", "rate_limits"]) {
+    for (const table of ["sends", "editions", "subscribers", "rate_limits"]) {
       const r = await env.DB.prepare(`DELETE FROM ${table}`).run();
       counts[table] = r.meta?.changes ?? 0;
     }
