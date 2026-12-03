@@ -43,7 +43,17 @@ test("subscribe → pending → confirm → confirmed", async () => {
     assert.match(g.headers.get("Content-Security-Policy"), /form-action 'self'/);
     assert.equal(s.row().status, "pending");
 
-    const c = await s.confirmPost(token);
+    const submit = (value, origin) => s.call("/api/confirm", {
+      method: "POST", body: new URLSearchParams({ token: value, lang: "en" }),
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+    });
+    const foreign = await submit(token, "https://foreign.example");
+    assert.equal(foreign.status, 403);
+    assert.equal((await submit("x".repeat(43), "null")).status, 400);
+    assert.equal(s.row().status, "pending");
+
+    // A native form submission from the no-referrer landing page can send Origin: null.
+    const c = await submit(token, "null");
     assert.equal(c.status, 200);
     assert.match(await c.text(), /Subscription confirmed/);
     const done = s.row();
@@ -353,3 +363,4 @@ test("the entry module exports only the default handler", async () => {
   assert.deepEqual(Object.keys(await import("../index.js")), ["default"]);
   assert.equal(typeof worker.fetch, "function");
 });
+
