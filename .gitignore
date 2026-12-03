@@ -1,5 +1,6 @@
 .env
 .env.*
+.dev.vars*
 __pycache__/
 .venv/
 outputs/
