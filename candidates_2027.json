@@ -1,0 +1,352 @@
+{
+ "_verified": "2026-12-03",
+ "_about": "Reference data for the dashboard's candidate card (#12). One entry per person the dashboard tracks on YouTube or finds in polls_2027.csv. party (null for an independent), status and note (a translated qualifier) come from news reports, linked in status_sources. position is how the linked press source describes the candidate or their party (AFP wording where available), not a classification made by this project; position_source links it. Update _verified whenever the entries are re-checked.",
+ "candidates": [
+  {
+   "name": "Nathalie Arthaud",
+   "party": "Lutte ouvrière",
+   "party_short": "LO",
+   "position": "far_left",
+   "position_source": {
+    "title": "votons-2027.fr: Nathalie Arthaud",
+    "url": "https://votons-2027.fr/candidats/arthaud"
+   },
+   "status": "declared",
+   "declared": "2025-12-08",
+   "status_sources": [
+    {
+     "title": "La Gazette France (AFP), 26 Sep 2026",
+     "url": "https://www.lagazettefrance.fr/article/plus-leon-trotski-que-leon-xiv-premier-meeting-de-campagne-pour-arthaud-et-lo"
+    }
+   ]
+  },
+  {
+   "name": "Jean-Luc Mélenchon",
+   "party": "La France insoumise",
+   "party_short": "LFI",
+   "position": "radical_left",
+   "position_source": {
+    "title": "H24info (AFP), 4 May 2026",
+    "url": "https://h24info.ma/?p=997107"
+   },
+   "status": "declared",
+   "declared": "2026-05-03",
+   "status_sources": [
+    {
+     "title": "LCP, 3 May 2026",
+     "url": "https://lcp.fr/actualites/presidentielle-jean-luc-melenchon-officialise-sa-candidature-pour-2027-435851"
+    }
+   ]
+  },
+  {
+   "name": "Fabien Roussel",
+   "party": "Parti communiste français",
+   "party_short": "PCF",
+   "position": "left",
+   "position_source": {
+    "title": "LCP, 6 Sep 2026",
+    "url": "https://lcp.fr/actualites/fabien-roussel-officiellement-candidat-du-pcf-a-l-election-presidentielle-de-2027-441389"
+   },
+   "status": "declared",
+   "declared": "2026-09-06",
+   "status_sources": [
+    {
+     "title": "LCP, 6 Sep 2026",
+     "url": "https://lcp.fr/actualites/fabien-roussel-officiellement-candidat-du-pcf-a-l-election-presidentielle-de-2027-441389"
+    }
+   ]
+  },
+  {
+   "name": "Karim Bouamrane",
+   "party": "Parti socialiste",
+   "party_short": "PS",
+   "position": "left",
+   "position_source": {
+    "title": "Brut, 9 Jun 2026",
+    "url": "https://www.brut.media/fr/articles/le-maire-de-saint-ouen-karim-bouamrane-ps-candidat-pour-etre-le-prochain-president-de-la-republique"
+   },
+   "status": "declared",
+   "declared": "2026-06-09",
+   "status_sources": [
+    {
+     "title": "LCP, 9 Jun 2026",
+     "url": "https://lcp.fr/actualites/presidentielle-2027-qui-est-karim-bouamrane-le-maire-socialiste-de-saint-ouen-et-nouveau"
+    }
+   ],
+   "note": "outside_primary"
+  },
+  {
+   "name": "Raphaël Glucksmann",
+   "party": "Place publique",
+   "party_short": "PP",
+   "position": "centre_left",
+   "position_source": {
+    "title": "Euronews, 23 Aug 2026",
+    "url": "https://fr.euronews.com/my-europe/2026/08/23/presidentielle-2027-raphael-glucksmann-sapprete-a-rentrer-dans-le-ring"
+   },
+   "status": "declared",
+   "declared": "2026-08-23",
+   "status_sources": [
+    {
+     "title": "LCP, 23 Aug 2026",
+     "url": "https://lcp.fr/actualites/presidentielle-2027-raphael-glucksmann-officialise-sa-candidature-et-participera-a-la"
+    },
+    {
+     "title": "ICI: primary of 11 Oct 2026",
+     "url": "https://www.ici.fr/infos/politique/presidentielle-2027-qui-sont-les-candidats-declares-1598133"
+    }
+   ],
+   "note": "primary_winner"
+  },
+  {
+   "name": "Marine Tondelier",
+   "party": "Les Écologistes",
+   "party_short": "LE",
+   "position": "ecologist",
+   "position_source": {
+    "title": "Wikipedia: 2027 French presidential election",
+    "url": "https://en.wikipedia.org/wiki/2027_French_presidential_election"
+   },
+   "status": "declared",
+   "declared": "2025-10-22",
+   "status_sources": [
+    {
+     "title": "Wikipedia: 2027 French presidential election",
+     "url": "https://en.wikipedia.org/wiki/2027_French_presidential_election"
+    },
+    {
+     "title": "franceinfo, 8 Dec 2025",
+     "url": "https://www.franceinfo.fr/politique/eelv/presidentielle-2027-sans-surprise-marine-tondelier-a-ete-designee-pour-representer-les-ecologistes-a-la-primaire-de-la-gauche_7666159.html"
+    }
+   ],
+   "note": "separate_after_primary"
+  },
+  {
+   "name": "Gabriel Attal",
+   "party": "Renaissance",
+   "party_short": "RE",
+   "position": "centre_right",
+   "position_source": {
+    "title": "DH (AFP caption), 4 Nov 2026",
+    "url": "https://www.dhnet.be/dernieres-depeches/2026/11/04/primaire-a-droite-et-au-centre-retailleau-remet-la-pression-sur-philippe-C25CTRDLU5AMRJLJ2B5SM5QT6Q/"
+   },
+   "status": "declared",
+   "declared": "2026-05-22",
+   "status_sources": [
+    {
+     "title": "LCP, 22 May 2026",
+     "url": "https://lcp.fr/actualites/presidentielle-2027-gabriel-attal-officialise-sa-candidature-436721"
+    }
+   ]
+  },
+  {
+   "name": "Édouard Philippe",
+   "party": "Horizons",
+   "party_short": "HOR",
+   "position": "right",
+   "position_source": {
+    "title": "DH (AFP caption), 4 Nov 2026",
+    "url": "https://www.dhnet.be/dernieres-depeches/2026/11/04/primaire-a-droite-et-au-centre-retailleau-remet-la-pression-sur-philippe-C25CTRDLU5AMRJLJ2B5SM5QT6Q/"
+   },
+   "status": "declared",
+   "declared": "2024-09-03",
+   "status_sources": [
+    {
+     "title": "Journal du Net, 3 Sep 2024",
+     "url": "https://www.journaldunet.com/business/action-publique/1532943-edouard-philippe-officialise-sa-candidature-a-la-presidentielle-2027-et-se-dit-pret-en-cas-de-scrutin-anticipe/"
+    }
+   ]
+  },
+  {
+   "name": "Bruno Retailleau",
+   "party": "Les Républicains",
+   "party_short": "LR",
+   "position": "right",
+   "position_source": {
+    "title": "La Gazette France (AFP caption), 4 Nov 2026",
+    "url": "https://www.lagazettefrance.fr/article/primaire-a-droite-et-au-centre-retailleau-remet-la-pression-sur-philippe"
+   },
+   "status": "declared",
+   "declared": "2026-02-12",
+   "status_sources": [
+    {
+     "title": "Public Sénat: declaration",
+     "url": "https://www.publicsenat.fr/actualites/politique/je-suis-pret-bruno-retailleau-se-declare-candidat-a-lelection-presidentielle-2027"
+    },
+    {
+     "title": "Public Sénat: designated by LR members",
+     "url": "https://www.publicsenat.fr/actualites/politique/presidentielle-bruno-retailleau-designe-candidat-par-les-adherents-lr"
+    }
+   ]
+  },
+  {
+   "name": "David Lisnard",
+   "party": "Nouvelle Énergie",
+   "party_short": "NE",
+   "position": "right",
+   "position_source": {
+    "title": "Institut Montaigne",
+    "url": "https://institutmontaigne.org/expressions/paroles-de-candidats-david-lisnard-le-liberal-qui-parle-pour-toute-la-france-mais-qui-joue-domicile"
+   },
+   "status": "declared",
+   "declared": "2026-03-31",
+   "status_sources": [
+    {
+     "title": "LCP, 31 Mar 2026",
+     "url": "https://lcp.fr/actualites/je-suis-candidat-david-lisnard-quitte-lr-et-relance-le-debat-sur-une-primaire-a-droite"
+    }
+   ]
+  },
+  {
+   "name": "Xavier Bertrand",
+   "party": "Nous France",
+   "party_short": "NF",
+   "position": "right",
+   "position_source": {
+    "title": "LCP, 27 Aug 2026",
+    "url": "https://lcp.fr/actualites/2027-figure-de-la-droite-xavier-bertrand-confirme-qu-il-sera-candidat-a-l-election"
+   },
+   "status": "declared",
+   "declared": "2026-08-27",
+   "status_sources": [
+    {
+     "title": "LCP, 27 Aug 2026",
+     "url": "https://lcp.fr/actualites/2027-figure-de-la-droite-xavier-bertrand-confirme-qu-il-sera-candidat-a-l-election"
+    }
+   ],
+   "note": "independent_run"
+  },
+  {
+   "name": "Dominique de Villepin",
+   "party": "La France humaniste",
+   "party_short": "LFH",
+   "position": "unaligned",
+   "position_source": {
+    "title": "Le Temps, 20 Nov 2026",
+    "url": "https://www.letemps.ch/en/world/france/now-officially-a-candidate-dominique-de-villepin-plays-the-gaullist-card-above-the-left-right-divide"
+   },
+   "status": "declared",
+   "declared": "2026-11-20",
+   "status_sources": [
+    {
+     "title": "LCP, 20 Nov 2026",
+     "url": "https://lcp.fr/actualites/presidentielle-2027-dominique-de-villepin-officiellement-candidat-a-l-elysee-445372"
+    }
+   ]
+  },
+  {
+   "name": "Teddy Riner",
+   "party": null,
+   "party_short": null,
+   "position": "unaligned",
+   "position_source": {
+    "title": "RTS, 9 Nov 2026",
+    "url": "https://www.rts.ch/info/monde/2026/article/presidentielle-2027-teddy-riner-annonce-sa-candidature-29410550.html"
+   },
+   "status": "declared",
+   "declared": "2026-11-09",
+   "status_sources": [
+    {
+     "title": "LCP, 9 Nov 2026",
+     "url": "https://lcp.fr/actualites/le-judoka-teddy-riner-annonce-sa-candidature-a-l-election-presidentielle-de-2027-444920"
+    }
+   ]
+  },
+  {
+   "name": "Natacha Polony",
+   "party": null,
+   "party_short": null,
+   "position": "sovereigntist",
+   "position_source": {
+    "title": "VL Media",
+    "url": "https://vl-media.fr/categories/actu/politique/"
+   },
+   "status": "declared",
+   "declared": "2026-10-14",
+   "status_sources": [
+    {
+     "title": "Paris Match Belgique, 14 Oct 2026",
+     "url": "https://www.parismatch.be/actualites/monde/2026/10/14/france-natacha-polony-annonce-sa-candidature-a-lelection-presidentielle-OUVKQKV6MBFQZCJKLBGST2N4CY/"
+    }
+   ],
+   "note": "own_movement"
+  },
+  {
+   "name": "Nicolas Dupont-Aignan",
+   "party": "Debout la France",
+   "party_short": "DLF",
+   "position": "sovereigntist",
+   "position_source": {
+    "title": "Public Sénat",
+    "url": "https://www.publicsenat.fr/actualites/politique/nicolas-dupont-aignan-reelu-a-la-tete-de-debout-la-france-146978"
+   },
+   "status": "declared",
+   "declared": "2025-03-08",
+   "status_sources": [
+    {
+     "title": "Sud Radio: biography",
+     "url": "https://www.sudradio.fr/la-biographie-et-le-cv-de-nicolas-dupont-aignan"
+    }
+   ]
+  },
+  {
+   "name": "François Asselineau",
+   "party": "Union populaire républicaine",
+   "party_short": "UPR",
+   "position": "sovereigntist",
+   "position_source": {
+    "title": "Sud Radio",
+    "url": "https://www.sudradio.fr/politique/presidentielle-2027-le-point-sur-toutes-les-candidatures"
+   },
+   "status": "declared",
+   "declared": null,
+   "status_sources": [
+    {
+     "title": "Sud Radio",
+     "url": "https://www.sudradio.fr/politique/presidentielle-2027-le-point-sur-toutes-les-candidatures"
+    }
+   ]
+  },
+  {
+   "name": "Marine Le Pen",
+   "party": "Rassemblement national",
+   "party_short": "RN",
+   "position": "far_right",
+   "position_source": {
+    "title": "Euronews, 23 Aug 2026",
+    "url": "https://fr.euronews.com/my-europe/2026/08/23/presidentielle-2027-raphael-glucksmann-sapprete-a-rentrer-dans-le-ring"
+   },
+   "status": "declared",
+   "declared": "2026-07-07",
+   "status_sources": [
+    {
+     "title": "Wikipedia: 2027 French presidential election",
+     "url": "https://en.wikipedia.org/wiki/2027_French_presidential_election"
+    }
+   ],
+   "caveat": "eligibility_pending"
+  },
+  {
+   "name": "Éric Zemmour",
+   "party": "Reconquête",
+   "party_short": "REC",
+   "position": "far_right",
+   "position_source": {
+    "title": "Euronews, 10 Nov 2026",
+    "url": "https://fr.euronews.com/2026/11/10/eric-zemmour-annonce-sa-candidature-a-la-presidentielle"
+   },
+   "status": "declared",
+   "declared": "2026-11-10",
+   "status_sources": [
+    {
+     "title": "Euronews, 10 Nov 2026",
+     "url": "https://fr.euronews.com/2026/11/10/eric-zemmour-annonce-sa-candidature-a-la-presidentielle"
+    },
+    {
+     "title": "LCP, 17 Sep 2026",
+     "url": "https://lcp.fr/actualites/presidentielle-2027-eric-zemmour-officialise-sa-candidature-441871"
+    }
+   ]
+  }
+ ]
+}

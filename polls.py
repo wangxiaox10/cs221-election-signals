@@ -28,7 +28,7 @@ from polls known by DATE only; `--before` keeps the older rule (fieldwork ended 
 right for the final pre-silence reference, when every poll fielded by Friday is out by Friday night.
 
 Usage
-    python polls.py --nsppolls --round 1 --before 2022-04-09 --out polls_2022.json
+    python polls.py --nsppolls --round 1 --as-of 2022-04-07 --window 7 --require-published --out polls_2022.json   # backtest
     python polls.py --csv polls_2027.csv --round 1 --before 2026-11-30 --out polls.json
     python polls.py --nsppolls --round 1 --as-of 2022-03-10 --publication-lag 1 --out snapshot.json
 
@@ -203,7 +203,8 @@ def lineup(p: Poll) -> frozenset:
 
 def select(polls: list[Poll], round_: int = 1, before: date | None = None, window_days: int = 14,
            field_names: list[str] | None = None, per_institute: str = "latest",
-           excluded: list | None = None, as_of: date | None = None, lag_days: int = 1) -> list[Poll]:
+           excluded: list | None = None, as_of: date | None = None, lag_days: int = 1,
+           require_published: bool = False) -> list[Poll]:
     """Filter by round and fieldwork window, pick one hypothesis per poll, keep only polls that
     tested the same candidate line-up, then one poll per institute.
 
@@ -215,7 +216,13 @@ def select(polls: list[Poll], round_: int = 1, before: date | None = None, windo
 
     With `as_of`, only polls known by that day count (known_on: publication date, else fieldwork
     end + `lag_days`), and the fieldwork window ends at `as_of` unless `before` says otherwise (#17).
+    With `require_published`, a poll without a recorded publication date is left out instead of being
+    dated by the lag, for references that must show every poll was public in time (the 2022 backtest).
     """
+    if require_published:
+        polls = [p for p in polls if consistent_publication(p.published, p.end) is not None]
+        if not polls:
+            return []
     if as_of is not None:
         polls = [p for p in polls if known_on(p, lag_days) <= as_of]
         before = before or as_of
@@ -308,10 +315,10 @@ def aggregate(polls: list[Poll], as_of: date, half_life_days: float = 5.0,
 def build_reference(polls: list[Poll], round_: int = 1, before: date | None = None, window_days: int = 14,
                     half_life_days: float = 5.0, field_names: list[str] | None = None,
                     targets: list[str] | None = None, per_institute: str = "latest", source: str = "",
-                    known_by: date | None = None, lag_days: int = 1) -> dict:
+                    known_by: date | None = None, lag_days: int = 1, require_published: bool = False) -> dict:
     excluded: list[Poll] = []
     chosen = select(polls, round_, before, window_days, field_names, per_institute, excluded,
-                    as_of=known_by, lag_days=lag_days)
+                    as_of=known_by, lag_days=lag_days, require_published=require_published)
     if not chosen:
         raise ValueError("no poll matches the round and date window"
                          + (f" among polls known by {known_by}" if known_by else ""))
@@ -328,7 +335,8 @@ def build_reference(polls: list[Poll], round_: int = 1, before: date | None = No
                     f" x sqrt(sample)")
                    + (f"; only polls known by {known_by}: publication date from the source or the notice link "
                       f"({sum(p.published is not None for p in chosen)} of {len(chosen)} polls), else fieldwork end "
-                      f"+ {lag_days} d" if known_by else "; polls selected by fieldwork end"),
+                      f"+ {lag_days} d" if known_by else "; polls selected by fieldwork end")
+                   + ("; only polls with a recorded publication date (none dated by the lag)" if require_published else ""),
         "_polls": [{"id": p.id, "institute": p.institute, "end": p.end.isoformat(),
                     "published": p.published.isoformat() if p.published else None, "sample": round(p.sample),
                     "round": p.round, "hypothesis": p.hypothesis, "rolling": p.rolling, "link": p.link,
@@ -377,6 +385,9 @@ def main(argv=None):
                       help="snapshot as known on this day: only polls published by then (#17)")
     ap.add_argument("--publication-lag", type=int, default=1, choices=range(0, 31), metavar="0-30",
                     help="with --as-of, days from fieldwork end to publication when no date is known (default 1)")
+    ap.add_argument("--require-published", action="store_true",
+                    help="leave out polls without a recorded publication date instead of dating them by the lag "
+                         "(the 2022 backtest's reference)")
     window = ap.add_mutually_exclusive_group()
     window.add_argument("--window-weeks", type=int, choices=range(1, 13), metavar="1-12",
                         help="lookback in whole weeks (default: 2)")
@@ -396,7 +407,8 @@ def main(argv=None):
     ref = build_reference(polls, args.round, args.before, window_days, args.half_life, field_names,
                           per_institute="all" if args.all_waves else "latest",
                           source="NSPPolls (github.com/nsppolls/nsppolls)" if args.nsppolls else args.csv,
-                          known_by=args.as_of, lag_days=args.publication_lag)
+                          known_by=args.as_of, lag_days=args.publication_lag,
+                          require_published=args.require_published)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(ref, f, ensure_ascii=False, indent=2)
     print(f"{len(ref['_polls'])} polls, as of {ref['_as_of']} → {args.out}", file=sys.stderr)

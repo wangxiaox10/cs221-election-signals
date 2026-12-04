@@ -54,11 +54,53 @@ python stance.py fetch --videos backtest_2022_videos.json --candidates 2022 --be
 python backtest_report.py --videos backtest_2022_videos.json --comments comments_2022.json --out backtests/pres2022.json
 ```
 
-Add `--backend nli` for the semantic classifier, and `--polls polls_2022.json` for a separately labelled poll reference. The report holds aggregates only (counts, shares, errors), no comment text. For each window it compares three methods with the official result: equal shares, YouTube attention alone, and attention × commenter support. It gives each method's mean absolute error and rank correlation, the per-candidate errors, and how much stance changes the result compared with attention alone. The parameters are prespecified (the live defaults, α = β = 1, 20 pseudo-commenters), so it's a retrospective test, not a fit. The report checks the cutoff itself: any comment published or last edited at or after it, or without a usable timestamp, is dropped and counted under `inputs.comments_excluded`, and a comments file fetched with a different `--before` or `--candidates` is refused (exit code 2). The tab's "Comment fonctionne ce backtest" section explains each step and how the inputs differ from the live tab. A 2022 collection made before this change starts 28 days before the cutoff, so its 30-day window is marked partially covered.
+Add `--backend nli` for the semantic classifier. The report holds aggregates only (counts, shares, errors), no comment text. For each window it scores six methods against the official result, all on the same 12 candidates and renormalised to 100 %:
+
+- **Replay of the live model (#12).** The live tab's estimate is replayed with 2022 inputs:
+  - **Polls only:** the pre-cutoff weighted poll average in `polls_2022.json`, which the report reads by default. This is the baseline.
+  - **Live estimate:** attention^α × (shrunk support ÷ pooled support)^β. As on the live tab, α and β are fitted on the polls, here the same pre-cutoff polls. The result is then scaled to the poll field.
+  - **Live estimate, attention only:** the same fit with β = 0. The gap between this and the live estimate shows whether comment stance adds signal.
+- **YouTube-only methods, which use no polls:**
+  - equal shares;
+  - YouTube attention alone;
+  - attention × commenter support, with α = β = 1 fixed in advance and 20 pseudo-commenters.
+
+The tab reports each method's mean absolute error, rank correlation and per-candidate errors. It also says how the live estimate compares with polls alone, and what comment support adds.
+
+**Holdout.** Nothing is tuned on the 2022 result. The YouTube-only methods use the live defaults. The live estimate's α and β come from polls published before the cutoff, and `backtest_report.py` checks that every poll behind the average was public before the cutoff instant, 22:00 UTC on 8 April 2022. It compares a publication timestamp with the cutoff in UTC. A publication date alone counts only if it's 7 April or earlier. A poll with no recorded publication date never counts: a date inferred from fieldwork end isn't a record. It refuses (exit code 2) a file with any poll it can't place before the cutoff, a time without a time zone, no `_as_of`, or no `_polls` list.
+
+**Missing inputs.** When an input is missing, the method shows the reason instead of a number:
+- a candidate is absent from the polls;
+- fewer than 4 polled candidates have videos, so α and β can't be fitted;
+- no comments.
+
+`--no-polls` scores only the YouTube-only methods. Without any saved report, the tab still shows the official results, equal shares and the polls-only baseline, since that baseline needs no YouTube data.
+
+The report checks the cutoff itself: any comment published or last edited at or after it, or without a usable timestamp, is dropped and counted under `inputs.comments_excluded`. A comments file fetched with a different `--before` or `--candidates` is refused (exit code 2). The tab's "How this backtest works" section explains each step and how the inputs differ from the live tab. A 2022 collection made before this change starts 28 days before the cutoff, so its 30-day window is marked partially covered.
 
 The tab is built to take more elections later: the 2024 European and legislative elections in `elections.py` are candidates, compared by list or by bloc.
 
 **Tests.** `python test_lookback_backtest.py` covers the report, window boundaries, missing data and window switching. The navigation check drives the page in jsdom when Node and `jsdom` are installed (`npm install jsdom`), and is skipped otherwise.
+
+## Candidate reference card (#12)
+
+The live tab lists every candidate the dashboard tracks on YouTube or finds in `polls_2027.csv`, with:
+- **party**;
+- **position**: how a linked press article describes the candidate or their party, with AFP's wording where available. The dashboard doesn't classify anyone itself;
+- **candidacy status** and declaration date, linked to news reports;
+- whether they're **in the selected poll line-up**, with their poll average, and which polls set that line-up;
+- their **YouTube coverage** in the selected window.
+
+Candidates with no YouTube videos stay in the table, marked "no videos (kept)". A polled name missing from the list still appears, as "not in the reference list". The card shows the date the list was last verified, and is translated like the rest of the page.
+
+**Updating the list.** The data lives in `candidates_2027.json`:
+1. Change the entry.
+2. Set `_verified` to the day you checked.
+3. Run `python test_candidates.py`.
+
+The build refuses an entry with an unknown position, status, note or caveat, a source that isn't `https://`, a missing status source, a malformed date, or a duplicate name. The test also checks that everyone in `candidate_ranker.DEFAULT_CANDIDATES` and `polls_2027.csv` has an entry.
+
+New positions, notes or caveats need a key in `dashboard.py` (`CANDIDATE_POSITIONS`, `CANDIDATE_NOTES`, `CANDIDATE_CAVEATS`) and its text in all three languages in `i18n.py` (`cand.*`).
 
 ## Methodology panels on the live tab (#12)
 
@@ -347,7 +389,7 @@ Attention is not voting intention: controversy drives views. Treat shares as vis
 Use `--window-weeks` to choose a lookback of 1 to 12 whole weeks (default: 2). Use `--window DAYS` for a custom number of days. Both include polls ending on the cutoff and earliest lookback dates.
 
 ```powershell
-python polls.py --nsppolls --round 1 --before 2022-04-08 --window 7 --out polls_2022.json   # 2022, NSPPolls open data
+python polls.py --nsppolls --round 1 --as-of 2022-04-07 --window 7 --require-published --out polls_2022.json   # 2022 backtest reference
 python polls.py --csv polls_2027.csv --round 1 --window-weeks 4 --out polls.json                             # 2027, hand-maintained
 python test_polls.py
 ```
@@ -359,7 +401,7 @@ python test_polls.py
 - **Weighting.** Recency half-life (5 days by default) × √(respondents expressing a choice).
 - **Output.** Shares per candidate, plus `_polls` (the polls used, with links and weights), `_spread` (lowest and highest value per candidate) and `_method`.
 
-`polls_2022.json` is the reference for the final week before the 10 April 2022 first round (10 institutes).
+`polls_2022.json` is the reference for the final week before the 10 April 2022 first round: 9 polls from 9 institutes, each with a recorded publication date of 7 April or earlier. The dates come from the date in each poll's Commission des sondages notice file name, and each row links its notice. The 2022 backtest fits on this file, so it holds only polls verifiably public before the cutoff, 22:00 UTC on 8 April. NSPPolls gives no publication times, so polls fielded or first published on 8 April are left out (`--as-of 2022-04-07`): Cluster17, Elabe, Harris Interactive, Ifop, Ipsos and OpinionWay's 8 April waves, and BVA's poll of 7 April. So are polls with no recorded publication date (`--require-published`), such as YouGov's of 31 March and AtlasIntel's of 6 April, rather than dating them by fieldwork end + 1 day. `backtest_report.py` refuses a file that lists any poll it can't place before the cutoff.
 
 
 **Snapshots as of a past date (#17).** For a snapshot "as of T", use `--as-of T` instead of `--before`. Only polls that were already published by T count, so a poll fielded before T but published after T can't leak in. When a poll became public is decided in this order:

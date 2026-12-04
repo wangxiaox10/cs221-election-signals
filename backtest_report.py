@@ -1,22 +1,36 @@
 """
-backtest_report.py — saved aggregates for the dashboard's Historical Backtests tab (#24).
+backtest_report.py — saved aggregates for the dashboard's Historical Backtests tab (#24, #12).
 
 Scores the 2022 first round against the **official result**, for three lookback windows ending at
-the pre-vote cutoff (8 April 2022, 22:00 UTC):
+the pre-vote cutoff (8 April 2022, 22:00 UTC). The main comparison replays the live dashboard's
+model (#12):
+
+    polls               polls-only baseline: the pre-cutoff weighted poll average (polls_2022.json)
+    combined            the live estimate: attention^α × (shrunk support ÷ pooled support)^β, with α and β
+                        fitted on those same pre-cutoff polls, as the live tab fits them on 2027 polls
+    combined_attention  ablation: the same fit with support switched off (β = 0), so the gap between
+                        it and `combined` is what comment stance adds
+
+and three prespecified YouTube-only methods, which use no poll at all:
 
     uniform             every candidate gets 100 / 12
     attention           YouTube attention share (ranker defaults, pre-cutoff comment counts as reach)
     attention_stance    attention × (shrunk commenter support ÷ average support), α = β = 1
 
-No poll file is needed. Polls, when given, appear as a separately labelled reference and never feed
-a method. The parameters are prespecified (the live dashboard's defaults, α = β = 1, 20
-pseudo-commenters), so this is a holdout run, not a fit: nothing here is tuned on the 2022 result.
+Holdout: the official result is used only to score. Nothing is tuned on it: the YouTube-only methods
+use the live defaults, and α, β of the combined methods come from polls published before the cutoff
+(every poll behind the average must be verifiably public before 22:00 UTC on 8 April; a file listing
+one that isn't is refused). Every method is scored on the same field, the 12
+official candidates, renormalised to 100 %.
 
 Inputs only exist before the cutoff:
     videos     backtest_2022.py collect (videos published in [cutoff − 30 d, cutoff), with
                preCutoffComments; today's views and likes are never used)
     comments   stance.py fetch --candidates 2022 --before 2022-04-08T22:00:00Z (pre-cutoff text,
                comments edited after the cutoff dropped)
+    polls      polls_2022.json (by default): polls with a recorded publication date by 7 April 2022, the day
+               before the cutoff, and fieldwork in the week before
+               (polls.py --as-of 2022-04-07 --window 7 --require-published)
 
 The report enforces the cutoff itself rather than trusting its input: comments published or last
 edited at or after the cutoff, or without a usable timestamp, are dropped and counted
@@ -24,7 +38,7 @@ edited at or after the cutoff, or without a usable timestamp, are dropped and co
 backtest is rejected with exit code 2.
 
     python backtest_report.py --videos backtest_2022_videos.json --comments comments_2022.json \\
-        --out backtests/pres2022.json [--backend nli] [--polls polls_2022.json]
+        --out backtests/pres2022.json [--backend nli] [--polls polls_2022.json | --no-polls]
 
 The output holds aggregates only (counts, shares, errors), no comment text, so the dashboard reads
 it offline without any API call.
@@ -35,12 +49,13 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 
 import backtest_2022 as bt
 from candidate_ranker import CandidateRanker
+from polls import map_names
 
 WINDOWS = (7, 14, 30)
 DEFAULT_WINDOW = 30
@@ -48,7 +63,91 @@ PRIOR_STRENGTH = 20.0
 ELECTION = {"key": "pres2022", "label": "Présidentielle 2022 — premier tour", "unit": "candidat",
             "vote_date": "2022-04-10", "cutoff": bt.CUTOFF.isoformat(),
             "official_source": "Ministère de l'Intérieur, résultats définitifs du 1er tour (11 avril 2022)"}
-METHODS = ("uniform", "attention", "attention_stance")
+METHODS = ("polls", "combined", "combined_attention", "uniform", "attention", "attention_stance")
+POLL_METHODS = ("polls", "combined", "combined_attention")
+DEFAULT_POLLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "polls_2022.json")
+PUBLICATION_LAG_DAYS = 1   # no publication date: fieldwork end + 1 day, polls.known_on's default
+MIN_FIT = 4          # estimate.combine fits α, β only with at least this many polled candidates on YouTube
+
+
+def poll_known_at(q: dict, lag_days: int = PUBLICATION_LAG_DAYS) -> tuple[str, object]:
+    """When a listed poll became public, as precisely as its record shows:
+    ("instant", aware UTC datetime) for a publication timestamp with a time zone,
+    ("day", date) for a recorded publication date only, ("inferred", fieldwork end + `lag_days`) when
+    there's no usable date (polls.known_on's rule: a guess, not a record), and ("ambiguous", text) for a
+    time without a time zone. A publication before fieldwork end can't be right and counts as missing
+    (polls.consistent_publication)."""
+    end = date.fromisoformat(str(q["end"])[:10])
+    pub = q.get("published")
+    if pub:
+        text = str(pub).strip()
+        if len(text) > 10:                                      # a time is given
+            try:
+                t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            except ValueError:
+                return "ambiguous", text
+            if t.tzinfo is None:
+                return "ambiguous", text
+            t = t.astimezone(timezone.utc)
+            if t.date() >= end:
+                return "instant", t
+        else:
+            d = date.fromisoformat(text)
+            if d >= end:
+                return "day", d
+    return "inferred", end + timedelta(days=lag_days)
+
+
+def published_before_cutoff(q: dict, cutoff: datetime = bt.CUTOFF) -> bool:
+    """Whether a listed poll was verifiably public before the cutoff instant (22:00 UTC on 8 April 2022).
+    A timestamp is compared with the cutoff itself. A recorded date alone is safe only when the whole day
+    precedes the cutoff's UTC date: the cutoff day itself can't be placed before or after 22:00. A date
+    inferred from fieldwork end verifies nothing, so a poll without a recorded publication never passes."""
+    kind, when = poll_known_at(q)
+    if kind == "instant":
+        return when < cutoff
+    if kind == "day":
+        return when < cutoff.astimezone(timezone.utc).date()
+    return False
+
+
+def load_polls(path: str | None = DEFAULT_POLLS) -> tuple[dict[str, float] | None, dict | None]:
+    """The pre-cutoff poll average and its provenance, or (None, None) if there's no file.
+
+    The average feeds both the polls-only baseline and the α, β fit, so every poll behind it must be
+    verifiably public before the cutoff instant (published_before_cutoff). Raises ValueError for a file
+    that doesn't list its polls, has no `_as_of`, or lists a poll that can't be placed before the
+    cutoff, including one without a recorded publication date: rebuild it from polls with a recorded
+    publication by the day before (polls.py --as-of 2022-04-07 --require-published)."""
+    if not path or not os.path.isfile(path):
+        return None, None
+    raw = json.load(open(path, encoding="utf-8"))
+    cutoff_day = bt.CUTOFF.date().isoformat()
+    as_of = raw.get("_as_of")
+    if not as_of:
+        raise ValueError(f"{path} has no _as_of date, so it can't be shown to predate the cutoff")
+    if str(as_of) > cutoff_day:
+        raise ValueError(f"{path} is dated {as_of}, after the {cutoff_day} cutoff")
+    listed = raw.get("_polls")
+    if not listed:
+        raise ValueError(f"{path} doesn't list the polls behind its average (_polls), so their publication "
+                         "can't be checked against the cutoff")
+    bad = []
+    for q in listed:
+        if not published_before_cutoff(q):
+            kind, when = poll_known_at(q)
+            shown = when.isoformat().replace("+00:00", "Z") if kind == "instant" else str(when)
+            how = ("no recorded publication date" if kind == "inferred" else
+                   f"public {'at' if kind == 'instant' else 'on'} {shown}")
+            bad.append(f"{q.get('institute', '?')} (fieldwork end {q.get('end')}, {how})")
+    if bad:
+        raise ValueError(f"{path} lists polls not verifiably public before {bt.CUTOFF.isoformat().replace('+00:00', 'Z')}: "
+                         f"{'; '.join(bad)}. Rebuild it from polls known by the day before: "
+                         "python polls.py --nsppolls --round 1 --as-of 2022-04-07 --window 7 --require-published --out polls_2022.json")
+    polls = {k: float(v) for k, v in raw.items() if not k.startswith("_") and v is not None}
+    meta = {"file": os.path.basename(path), "as_of": as_of, "source": raw.get("_source"),
+            "method": raw.get("_method"), "n_polls": len(listed)}
+    return polls, meta
 
 
 def _iso(t: datetime) -> str:
@@ -200,11 +299,12 @@ def window_report(videos: list[dict], days: int, collection: dict, labels: list[
         "methods": {}, "unavailable": {},
     }
     out["methods"]["uniform"] = _score({n: 100 / len(names) for n in names}, official, names)
+    poll_field = _poll_baseline(out, polls, official, names)
     if not about or reach <= 0:
         why = ("aucune vidéo sur un candidat dans la fenêtre" if not about else
                "aucun commentaire antérieur au seuil sur les vidéos de la fenêtre")
-        out["unavailable"]["attention"] = why
-        out["unavailable"]["attention_stance"] = why
+        for m in ("attention", "attention_stance", "combined", "combined_attention"):
+            out["unavailable"].setdefault(m, why)
         out["coverage"]["candidates_without_videos"] = names
         return out
     rows = ranker.video_table(scored, now=cutoff)
@@ -214,6 +314,7 @@ def window_report(videos: list[dict], days: int, collection: dict, labels: list[
     att_n = _renorm(att, names)
     out["methods"]["attention"] = _score(att_n, official, names)
     out["methods"]["attention"]["videos"] = {r["candidate"]: r["n_videos"] for r in ranking if r["candidate"] in official}
+    stance = None
     if labels is None:
         out["unavailable"]["attention_stance"] = "commentaires non collectés (stance.py fetch --before)"
     elif stance_unavailable:
@@ -227,6 +328,7 @@ def window_report(videos: list[dict], days: int, collection: dict, labels: list[
         out["coverage"]["stance_commenters_expressed"] = expressed
         if not expressed:
             out["unavailable"]["attention_stance"] = "aucun commentateur n'a pris position dans la fenêtre"
+            stance = None
         else:
             from estimate import combine
             est = combine(ranking, stance, None, prior_strength=PRIOR_STRENGTH, draws=200)
@@ -236,15 +338,59 @@ def window_report(videos: list[dict], days: int, collection: dict, labels: list[
                             for n in names if n in stance}
             sc["stance_effect"] = {n: round(est_n[n] - att_n[n], 3) for n in names}
             out["methods"]["attention_stance"] = sc
-    if polls:
-        pn = _renorm(polls, names)
-        if pn:
-            out["poll_reference"] = {**_score(pn, official, names), "note": "référence séparée, n'alimente aucune méthode"}
+    if poll_field:
+        _combined(out, ranking, stance, poll_field, official, names)
     return out
 
 
+def _poll_baseline(out: dict, polls: dict[str, float] | None, official: dict[str, float], names: list[str]):
+    """Score the polls-only baseline; return the polls on the official field, or None (reason recorded)."""
+    if not polls:
+        why = "aucun sondage antérieur au seuil fourni (--polls)"
+        for m in POLL_METHODS:
+            out["unavailable"][m] = why
+        return None
+    mapped = map_names(polls, names)                        # "Eric Zemmour" in polls → "Éric Zemmour"
+    absent = [n for n in names if mapped.get(n) is None]
+    if absent:
+        why = f"sondages incomplets : {', '.join(absent)} absent(s)"
+        for m in POLL_METHODS:
+            out["unavailable"][m] = why
+        return None
+    field = {n: mapped[n] for n in names}
+    out["methods"]["polls"] = _score(_renorm(field, names), official, names)
+    return field
+
+
+def _combined(out: dict, ranking: list[dict], stance: dict | None, polls: dict[str, float],
+              official: dict[str, float], names: list[str]) -> None:
+    """The live estimate (α, β fitted on the pre-cutoff polls) and its attention-only ablation."""
+    from estimate import combine
+    runs = [("combined_attention", {})]                     # no stance: support = pooled for all, β inert
+    if stance is None:
+        out["unavailable"]["combined"] = out["unavailable"].get("attention_stance", "aucun commentateur n'a pris position dans la fenêtre")
+    else:
+        runs.insert(0, ("combined", stance))
+    for key, st in runs:
+        est = combine(ranking, st, polls, prior_strength=PRIOR_STRENGTH, draws=200, min_fit=MIN_FIT)
+        fit = est["fit"]
+        if not fit.get("calibrated"):
+            out["unavailable"][key] = (f"moins de {MIN_FIT} candidats sondés ont des vidéos ({fit.get('n_common', 0)}) : "
+                                       "α et β ne peuvent pas être ajustés sur les sondages")
+            continue
+        shares = {r["candidate"]: r["estimate_on_poll_field"] for r in est["table"] if "estimate_on_poll_field" in r}
+        sc = _score(_renorm(shares, names), official, names)
+        sc["fit"] = {"alpha": fit["alpha"], "beta": fit["beta"] if key == "combined" else 0.0,
+                     "fitted_on": "polls", "n_fit": fit["n_common"], "poll_mae_in_sample": round(fit["mae_in_sample"], 3),
+                     "missing_youtube": fit["missing_youtube"]}
+        out["methods"][key] = sc
+    if "combined" in out["methods"] and "combined_attention" in out["methods"]:
+        c, a = out["methods"]["combined"]["shares"], out["methods"]["combined_attention"]["shares"]
+        out["methods"]["combined"]["stance_effect"] = {n: round(c[n] - a[n], 3) for n in names}
+
+
 def build_report(videos_doc, comments=None, backend: str = "lexicon", polls=None, windows=WINDOWS,
-                 official=None, comment_file: dict | None = None) -> dict:
+                 official=None, comment_file: dict | None = None, polls_meta: dict | None = None) -> dict:
     """Full report. `videos_doc` is the collect output (dict with videos/start/coverage) or a list.
 
     Comments are filtered here, not trusted from the caller: anything published or last edited at or
@@ -271,31 +417,40 @@ def build_report(videos_doc, comments=None, backend: str = "lexicon", polls=None
                    "comment_file": comment_file,
                    "stance_backend": None if comments is None else backend,
                    "reach": "commentaires antérieurs au seuil (vues et likes d'époque indisponibles)",
-                   "polls": bool(polls)},
+                   "polls": (polls_meta or {"file": None}) if polls else None},
         "parameters": {"alpha": 1.0, "beta": 1.0, "prior_strength": PRIOR_STRENGTH,
                        "ranker": "réglages par défaut du tableau de bord en direct, engagement désactivé",
-                       "fit": False,
+                       "fit": False, "combined_fit": "polls" if polls else None,
                        "fit_note": "Aucun paramètre n'est choisi avec le résultat de 2022 : c'est un test rétrospectif, pas un ajustement."},
         "windows": {str(w): window_report(videos, w, doc, labels, official, polls, stance_unavailable)
                     for w in windows},
     }
 
 
-def empty_report(reason: str = "aucun backtest enregistré", official=None) -> dict:
-    """Official results and the uniform baseline only: what the tab shows without saved data."""
+def empty_report(reason: str = "aucun backtest enregistré", official=None, polls_path: str | None = DEFAULT_POLLS) -> dict:
+    """What the tab shows without saved YouTube data: the official results, the uniform baseline and,
+    when polls_2022.json is there, the polls-only baseline (it needs no YouTube input)."""
     official = official or bt.OFFICIAL_2022
     names = list(official)
+    try:
+        polls, polls_meta = load_polls(polls_path)
+    except (OSError, ValueError):
+        polls, polls_meta = None, None
     windows = {}
     for w in WINDOWS:
         start = bt.CUTOFF - timedelta(days=w)
-        windows[str(w)] = {
+        win = {
             "days": w, "start": _iso(start), "cutoff": _iso(bt.CUTOFF), "covered_from": None, "state": "missing",
             "coverage": None, "official": dict(official), "official_ranks": _ranks(official, names),
             "methods": {"uniform": _score({n: 100 / len(names) for n in names}, official, names)},
-            "unavailable": {"attention": reason, "attention_stance": reason},
+            "unavailable": {},
         }
+        _poll_baseline(win, polls, official, names)
+        for m in ("combined", "combined_attention", "attention", "attention_stance"):
+            win["unavailable"][m] = reason
+        windows[str(w)] = win
     return {"election": ELECTION, "status": "missing", "reason": reason, "default_window": DEFAULT_WINDOW,
-            "inputs": None, "parameters": None, "windows": windows}
+            "inputs": {"polls": polls_meta} if polls_meta else None, "parameters": None, "windows": windows}
 
 
 def load_report(path: str | None) -> dict:
@@ -308,6 +463,32 @@ def load_report(path: str | None) -> dict:
         return empty_report(f"fichier de backtest illisible : {e}")
     if not isinstance(rep, dict) or "windows" not in rep:
         return empty_report("fichier de backtest sans fenêtres")
+    return upgrade_report(rep)
+
+
+def upgrade_report(rep: dict, polls_path: str | None = DEFAULT_POLLS) -> dict:
+    """A report saved before the live-model replay (#12): add the polls-only baseline, which needs only
+    the official field and the pre-cutoff polls, and say the replayed estimate needs a new run."""
+    if rep.get("status") != "ok":
+        return rep
+    try:
+        polls, polls_meta = load_polls(polls_path)
+    except (OSError, ValueError):
+        polls, polls_meta = None, None
+    upgraded = False
+    for win in rep["windows"].values():
+        methods, unavailable = win.setdefault("methods", {}), win.setdefault("unavailable", {})
+        if any(m in methods or m in unavailable for m in POLL_METHODS) or not win.get("official"):
+            continue
+        upgraded = True
+        names = list(win["official"])
+        _poll_baseline(win, polls, win["official"], names)
+        if "polls" in methods:
+            win.pop("poll_reference", None)
+            for m in ("combined", "combined_attention"):
+                unavailable[m] = "rapport enregistré avant l'estimation du direct (relancer backtest_report.py)"
+    if upgraded and polls_meta:
+        rep.setdefault("inputs", {})["polls"] = polls_meta
     return rep
 
 
@@ -316,7 +497,9 @@ def main(argv=None):
     ap.add_argument("--videos", required=True, help="backtest_2022.py collect output")
     ap.add_argument("--comments", help="stance.py fetch --candidates 2022 --before … output (optional)")
     ap.add_argument("--backend", choices=("lexicon", "nli"), default="lexicon")
-    ap.add_argument("--polls", help="polls.json for a separately labelled poll reference (optional)")
+    ap.add_argument("--polls", default=DEFAULT_POLLS,
+                    help="pre-cutoff poll average for the polls-only baseline and the α, β fit (default: polls_2022.json)")
+    ap.add_argument("--no-polls", action="store_true", help="score the YouTube-only methods only")
     ap.add_argument("--out", default=os.path.join("backtests", "pres2022.json"))
     args = ap.parse_args(argv)
     doc = json.load(open(args.videos, encoding="utf-8"))
@@ -327,11 +510,17 @@ def main(argv=None):
         except (OSError, ValueError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-    polls = None
-    if args.polls:
-        raw = json.load(open(args.polls, encoding="utf-8"))
-        polls = {k: float(v) for k, v in raw.items() if not k.startswith("_") and v is not None}
-    rep = build_report(doc, comments, args.backend, polls, comment_file=comment_file)
+    polls, polls_meta = None, None
+    if not args.no_polls:
+        if args.polls != DEFAULT_POLLS and not os.path.isfile(args.polls):
+            print(f"error: {args.polls} not found", file=sys.stderr)
+            return 2
+        try:
+            polls, polls_meta = load_polls(args.polls)
+        except (OSError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    rep = build_report(doc, comments, args.backend, polls, comment_file=comment_file, polls_meta=polls_meta)
     ex = rep["inputs"]["comments_excluded"]
     if ex and any(ex.values()):
         print(f"comments excluded at the cutoff: {', '.join(f'{k} {v}' for k, v in ex.items() if v)} "

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html as _html
 import json
+import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
@@ -19,6 +20,12 @@ import i18n
 import signup
 
 MAX_SERIES = 8          # categorical palette has 8 slots; the rest fold into "Other"
+CANDIDATES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "candidates_2027.json")
+CANDIDATE_POSITIONS = ("far_left", "radical_left", "left", "centre_left", "ecologist", "centre", "centre_right",
+                       "right", "sovereigntist", "far_right", "unaligned")
+CANDIDATE_STATUSES = ("declared", "withdrawn")
+CANDIDATE_NOTES = ("outside_primary", "primary_winner", "separate_after_primary", "independent_run", "own_movement")
+CANDIDATE_CAVEATS = ("eligibility_pending",)
 TREND_SERIES = 6
 
 
@@ -70,6 +77,45 @@ def prepare(rows, ranking, calib=None, meta=None) -> dict:
         "trend": trend, "heat": heat, "videos": vids,
         "n_videos": len(rows), "n_channels": len(channels),
     }
+
+
+def _source(src, where: str) -> dict:
+    url = (src or {}).get("url") or ""
+    if not url.startswith("https://"):
+        raise ValueError(f"{where}: a source needs an https:// url")
+    return {"title": str(src.get("title") or url), "url": url}
+
+
+def load_candidate_reference(path: str | None = CANDIDATES_FILE) -> dict | None:
+    """The candidate card's reference data (#12): party, press-described position, candidacy status
+    and source links, checked strictly so a bad entry fails the build instead of reaching the page.
+    None when there's no file (the card is then left out)."""
+    if not path or not os.path.isfile(path):
+        return None
+    raw = json.load(open(path, encoding="utf-8"))
+    verified = raw.get("_verified")
+    datetime.strptime(verified, "%Y-%m-%d")                     # a real date, or ValueError
+    out, seen = [], set()
+    for c in raw.get("candidates", []):
+        name = c.get("name")
+        if not name or name in seen:
+            raise ValueError(f"candidate without a name or listed twice: {name!r}")
+        seen.add(name)
+        for field, allowed in (("position", CANDIDATE_POSITIONS), ("status", CANDIDATE_STATUSES)):
+            if c.get(field) not in allowed:
+                raise ValueError(f"{name}: {field} {c.get(field)!r} is not one of {allowed}")
+        if c.get("note") not in (None, *CANDIDATE_NOTES) or c.get("caveat") not in (None, *CANDIDATE_CAVEATS):
+            raise ValueError(f"{name}: unknown note or caveat")
+        if c.get("declared"):
+            datetime.strptime(c["declared"], "%Y-%m-%d")
+        sources = [_source(x, name) for x in c.get("status_sources") or []]
+        if not sources:
+            raise ValueError(f"{name}: the candidacy status needs a source")
+        out.append({"name": name, "party": c.get("party"), "party_short": c.get("party_short"),
+                    "position": c["position"], "position_source": _source(c.get("position_source"), name),
+                    "status": c["status"], "declared": c.get("declared"), "status_sources": sources,
+                    "note": c.get("note"), "caveat": c.get("caveat")})
+    return {"verified": verified, "candidates": out}
 
 
 def _pct(x) -> str:
@@ -141,7 +187,8 @@ def render_poll_reference(meta: dict | None, lang: str = i18n.DEFAULT) -> str:
             f'{est_head}</tr></thead><tbody>{"".join(body)}</tbody></table></div></div>')
 
 
-def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_window=None, backtest=None) -> str:
+def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_window=None, backtest=None,
+                    candidates: str | None = CANDIDATES_FILE) -> str:
     """Two tabs: the current outlook (one precomputed view per lookback window) and the Historical
     Backtests tab (a saved backtest_report.py report, or the official-results-only fallback).
 
@@ -162,9 +209,9 @@ def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_
         backtest = empty_report()
     custom = meta.get("title")          # a caller's own title is shown as is; the default one is translated
     title = _html.escape(custom or i18n.t("title", i18n.DEFAULT))
-    data = {"title": custom, "windows": windows,
+    data = {"title": custom, "windows": windows, "candidates": load_candidate_reference(candidates),
             "default_window": str(default_window or next(iter(windows))), "backtest": backtest,
-            "demo": bool(meta.get("demo"))}
+            "demo": bool(meta.get("demo")), "poll_reference": meta.get("poll_reference")}
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     catalog = json.dumps(i18n.catalog(), ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", title).replace("__LANG__", i18n.DEFAULT)
@@ -177,7 +224,8 @@ WINDOW_KEYS = {"7": "tr.period.1", "14": "tr.period.2", "30": "tr.period.4"}   #
 
 
 def build_history_dashboard(trends: dict, backtest=None, generated_at: str | None = None,
-                            default_window: str = "30", outlook: dict | None = None) -> str:
+                            default_window: str = "30", outlook: dict | None = None,
+                            candidates: str | None = CANDIDATES_FILE) -> str:
     """Render the saved outlook charts, weekly stance trends and the Historical tab."""
     from datetime import date, datetime, time
     import trend_history as th
@@ -195,13 +243,16 @@ def build_history_dashboard(trends: dict, backtest=None, generated_at: str | Non
     outlook_windows = (outlook or {}).get("windows") or {}
     data = {"title": None, "windows": outlook_windows or windows, "default_window": default_window,
             "backtest": backtest, "trends": trends, "meta": {"generated_at": generated_at or ""},
-            "demo": False}
+            "demo": False, "candidates": load_candidate_reference(candidates)}
     if outlook_windows:
         data["trend_windows"] = windows
         data["trend_window_keys"] = WINDOW_KEYS
     else:
         data["window_keys"] = WINDOW_KEYS
-    outlook_meta = outlook_windows.get(default_window, {}).get("meta")
+    outlook_meta = (outlook_windows.get(default_window, {}).get("meta")
+                    or outlook_windows.get((outlook or {}).get("default_window"), {}).get("meta")
+                    or {})
+    data["poll_reference"] = outlook_meta.get("poll_reference")
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     catalog = json.dumps(i18n.catalog(), ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", _html.escape(i18n.t("title", i18n.DEFAULT))).replace("__LANG__", i18n.DEFAULT)
@@ -243,6 +294,7 @@ function renderCommenters(D, section){
   const card = (id, h, sub, parent=app) => { const c = $(`<div class="card" id="${id}"><h2>${h}</h2><p class="sub">${sub}</p><div class="chart"></div></div>`); parent.appendChild(c); return c.querySelector('.chart'); };
   const cShare = R.length ? card('cshare', t('tr.cshare.h'), t('tr.cshare.sub')) : null;
   const draws = renderTrendCards(app, card);
+  if (!section) renderCandidates(null, app);       // weekly-only page: reference data, no window coverage
   function drawCShare(host){
     host.innerHTML=''; const W = host.clientWidth || 640, rowH = 28, L = Math.min(170, W*0.38), Rm = 56, T0 = 8;
     const H = T0 + R.length*rowH + 24, svg = el('svg', {width:W, height:H}, host);
@@ -358,7 +410,11 @@ function callsTable(s, id){
 
 
 HIST_JS = r'''// ---------------------------------------------------------------- historical backtests (saved aggregates)
-const METHOD_SLOT = {uniform: 'var(--sx)', attention: 'var(--s0)', attention_stance: 'var(--s1)'};
+const METHOD_SLOT = {polls: 'var(--s2)', combined: 'var(--s1)', combined_attention: 'var(--s6)',
+                     uniform: 'var(--sx)', attention: 'var(--s0)', attention_stance: 'var(--s3)'};
+// #12: the replayed live model and the polls-only baseline first, then the YouTube-only methods
+const METHOD_ORDER = ['polls', 'combined', 'combined_attention', 'uniform', 'attention', 'attention_stance'];
+const POLL_METHODS = ['polls', 'combined', 'combined_attention'];
 const mlabel = (m) => I18N.messages['method.' + m] ? t('method.' + m) : m;
 function election(E){       // a known election's label, unit and source in the selected language; others as saved
   const k = E.key && I18N.messages[`election.${E.key}.label`] ? `election.${E.key}.` : null;
@@ -376,11 +432,14 @@ function renderHist(B, w){
   const U = W.unavailable || {};
   if (Object.keys(U).length) host.appendChild($(`<div class="banner" id="hist-unavailable">${t('hist.unavailable')}<ul style="margin:4px 0 0 18px;padding:0">${Object.entries(U).map(([k,v])=>`<li>${esc(mlabel(k))} — ${esc(tdata(v))}</li>`).join('')}</ul></div>`));
   const Mt = W.methods || {}, names = Object.keys(W.official).sort((a,b)=>W.official[b]-W.official[a]);
+  // poll-based methods appear once a report knows about them (scored or unavailable); older reports skip them
+  const listed = METHOD_ORDER.filter(m => !POLL_METHODS.includes(m) || Mt[m] || U[m]);
+  const legacyPolls = !Mt.polls && W.poll_reference ? W.poll_reference : null;
   const tiles = $(`<div class="tiles"></div>`); host.appendChild(tiles);
   const add = (k, v, n, id) => tiles.appendChild($(`<div class="tile"${id?` id="${id}"`:''}><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n||''}</div></div>`));
-  ['uniform','attention','attention_stance'].forEach(m => add(t('hist.tile.mae', {m: esc(mlabel(m))}), Mt[m] ? upts(Mt[m].mae) : '—',
+  listed.forEach(m => add(t('hist.tile.mae', {m: esc(mlabel(m))}), Mt[m] ? upts(Mt[m].mae) : '—',
     Mt[m] ? (Mt[m].spearman == null ? t('hist.tile.order_na') : t('hist.tile.spearman', {v: fmt(Mt[m].spearman,2)})) : t('hist.tile.unavailable'), `mae-${m}`));
-  if (W.poll_reference) add(t('hist.tile.polls'), upts(W.poll_reference.mae), t('hist.tile.polls_n'), 'mae-polls');
+  if (legacyPolls) add(t('hist.tile.polls'), upts(legacyPolls.mae), t('hist.tile.polls_n'), 'mae-polls');
   const CV = W.coverage;
   if (CV) {
     const gaps = CV.collection_gaps || [], nov = CV.candidates_without_videos || [];
@@ -389,7 +448,8 @@ function renderHist(B, w){
   }
   const chart = $(`<div class="card" id="hist-chart"><h2>${t('hist.chart.h')}</h2><p class="sub">${t('hist.chart.sub', {n: names.length})}</p><div class="chart"></div></div>`);
   host.appendChild(chart);
-  const shown = ['attention','attention_stance'].filter(m=>Mt[m]);
+  const primary = POLL_METHODS.filter(m=>Mt[m]);
+  const shown = primary.length ? primary : ['attention','attention_stance'].filter(m=>Mt[m]);
   function drawHist(){
     const h = chart.querySelector('.chart'); h.innerHTML = '';
     h.appendChild($(`<div class="legend"><span><i style="background:var(--text-primary)"></i>${t('hist.legend.official')}</span>${shown.map(m=>`<span><i style="background:${METHOD_SLOT[m]}"></i>${esc(mlabel(m))}</span>`).join('')}<span><i style="background:var(--sx)"></i>${t('hist.legend.uniform', {v: pct(100/names.length)})}</span></div>`));
@@ -400,29 +460,44 @@ function renderHist(B, w){
     names.forEach((n,i)=>{ const cy = T + i*rowH + rowH/2;
       txt(svg, L-8, cy+4, n, {'text-anchor':'end', class:'lbl'});
       el('line',{x1:x(W.official[n]),x2:x(W.official[n]),y1:cy-8,y2:cy+8,stroke:'var(--text-primary)','stroke-width':2.5},svg);
-      shown.forEach((m,k)=> el('circle',{cx:x(Mt[m].shares[n]),cy:cy+(k?3:-3),r:5,fill:METHOD_SLOT[m],stroke:'var(--surface-1)','stroke-width':1.5},svg));
+      shown.forEach((m,k)=> el('circle',{cx:x(Mt[m].shares[n]),cy:cy+(k-(shown.length-1)/2)*4,r:5,fill:METHOD_SLOT[m],stroke:'var(--surface-1)','stroke-width':1.5},svg));
       const hit = el('rect',{x:0,y:cy-rowH/2,width:Wd,height:rowH,fill:'transparent'},svg);
       hit.addEventListener('mousemove',e=>showTip(e,`<b>${esc(n)}</b>${t('hist.tip.official', {v: pct(W.official[n]), r: W.official_ranks[n]})}${shown.map(m=>`<br>${esc(mlabel(m))} ${pct(Mt[m].shares[n])} (${spts(Mt[m].errors[n])})`).join('')}`));
       hit.addEventListener('mouseleave',hideTip); });
   }
   const tbl = $(`<div class="card" id="hist-table"><h2>${t('hist.table.h')}</h2><p class="sub">${t('hist.table.sub')}</p><div class="scroll"></div></div>`);
   host.appendChild(tbl);
-  const AS = Mt.attention_stance, P = W.poll_reference;
+  const AS = Mt.attention_stance, P = legacyPolls;
+  const DS = Mt.combined && Mt.combined.stance_effect ? Mt.combined : AS;      // Δ support: live model when there
   const cellM = (m, n) => Mt[m] ? `<td class="num">${pct(Mt[m].shares[n])}</td><td class="num">${spts(Mt[m].errors[n])}</td>` : `<td class="num">—</td><td class="num">—</td>`;
-  tbl.querySelector('.scroll').innerHTML = `<table><thead><tr><th>${t('col.candidate')}</th><th class="num">${t('hist.col.official')}</th><th class="num">${t('hist.col.rank')}</th>${['uniform','attention','attention_stance'].map(m=>`<th class="num" colspan="2">${esc(mlabel(m))}</th>`).join('')}<th class="num">${t('hist.col.delta')}</th>${P?`<th class="num">${t('hist.col.polls')}</th>`:''}</tr></thead><tbody>${
-    names.map(n=>`<tr data-candidate="${esc(n)}"><td>${esc(n)}</td><td class="num"><b>${pct(W.official[n])}</b></td><td class="num">${W.official_ranks[n]}</td>${['uniform','attention','attention_stance'].map(m=>cellM(m,n)).join('')}<td class="num">${AS ? spts(AS.stance_effect[n]) : '—'}</td>${P?`<td class="num">${pct(P.shares[n])}</td>`:''}</tr>`).join('')
-  }</tbody><tfoot><tr><td><b>${t('hist.col.mean')}</b></td><td></td><td></td>${['uniform','attention','attention_stance'].map(m=>`<td></td><td class="num"><b>${Mt[m] ? upts(Mt[m].mae) : '—'}</b></td>`).join('')}<td></td>${P?`<td class="num">${upts(P.mae)}</td>`:''}</tr></tfoot></table>`;
+  tbl.querySelector('.scroll').innerHTML = `<table><thead><tr><th>${t('col.candidate')}</th><th class="num">${t('hist.col.official')}</th><th class="num">${t('hist.col.rank')}</th>${listed.map(m=>`<th class="num" colspan="2">${esc(mlabel(m))}</th>`).join('')}<th class="num">${t('hist.col.delta')}</th>${P?`<th class="num">${t('hist.col.polls')}</th>`:''}</tr></thead><tbody>${
+    names.map(n=>`<tr data-candidate="${esc(n)}"><td>${esc(n)}</td><td class="num"><b>${pct(W.official[n])}</b></td><td class="num">${W.official_ranks[n]}</td>${listed.map(m=>cellM(m,n)).join('')}<td class="num">${DS ? spts(DS.stance_effect[n]) : '—'}</td>${P?`<td class="num">${pct(P.shares[n])}</td>`:''}</tr>`).join('')
+  }</tbody><tfoot><tr><td><b>${t('hist.col.mean')}</b></td><td></td><td></td>${listed.map(m=>`<td></td><td class="num"><b>${Mt[m] ? upts(Mt[m].mae) : '—'}</b></td>`).join('')}<td></td>${P?`<td class="num">${upts(P.mae)}</td>`:''}</tr></tfoot></table>`;
+  const dir = d => t(d <= -0.05 ? 'hist.dir.better' : d >= 0.05 ? 'hist.dir.worse' : 'hist.dir.same');   // shown to 0.1 pt
+  if (Mt.polls && Mt.combined) {
+    const d = Mt.combined.mae - Mt.polls.mae;
+    tbl.appendChild($(`<p class="sub" id="vs-polls" style="margin-top:6px">${t('hist.vs_polls', {p: fmt(Mt.polls.mae), c: upts(Mt.combined.mae), dir: dir(d), d: upts(Math.abs(d))})}</p>`));
+  }
+  if (Mt.combined && Mt.combined_attention) {
+    const d = Mt.combined.mae - Mt.combined_attention.mae;
+    tbl.appendChild($(`<p class="sub" id="combined-effect" style="margin-top:6px">${t('hist.combined_effect', {a: fmt(Mt.combined_attention.mae), b: upts(Mt.combined.mae), dir: dir(d), d: upts(Math.abs(d))})}</p>`));
+  }
   if (Mt.attention && AS) {
     const d = AS.mae - Mt.attention.mae;
     tbl.appendChild($(`<p class="sub" id="stance-effect" style="margin-top:6px">${t('hist.stance_effect', {a: fmt(Mt.attention.mae), b: upts(AS.mae), dir: t(d < 0 ? 'hist.dir.better' : d > 0 ? 'hist.dir.worse' : 'hist.dir.same'), d: upts(Math.abs(d))})}</p>`));
   }
   const Pm = B.parameters || {}, I = B.inputs || {};
   const fit = Pm.fit === false ? (Pm.fit_note ? esc(tdata(Pm.fit_note)) : t('hist.fit.false')) : Pm.fit === true ? t('hist.fit.true') : t('hist.fit.none');
+  const PI = I.polls && typeof I.polls === 'object' ? I.polls : null;
+  const CF = (Mt.combined || {}).fit, AF = (Mt.combined_attention || {}).fit;
+  const pollsLi = PI && (Mt.polls || U.polls) ? `<li id="hist-how-polls">${t('hist.how.polls_baseline', {n: int(PI.n_polls || 0), as_of: esc(day(PI.as_of || '')), file: `<code>${esc(PI.file || '')}</code>`})}</li>` : '';
+  const combinedLi = CF || AF ? `<li id="hist-how-combined">${t('hist.how.combined', {alpha: esc(CF ? fmtNum(CF.alpha) : '—'), beta: esc(CF ? fmtNum(CF.beta) : '—'), n: int((CF || AF).n_fit), alpha0: esc(AF ? fmtNum(AF.alpha) : '—')})}</li>` : '';
   host.appendChild($(`<div class="card how" id="hist-how"><h2>${t('hist.how.h')}</h2><ul>
     <li>${t('hist.how.window', {start: esc(dt(W.start)), cutoff: esc(dt(W.cutoff))})}</li>
     <li>${t('hist.how.attribution')}</li>
     <li>${t('hist.how.attention')}</li>
     <li>${t('hist.how.stance', {backend: esc(I.stance_backend || '—')})}</li>
+    ${pollsLi}${combinedLi}
     <li>${t('hist.how.shares', {alpha: esc(fmtNum(Pm.alpha ?? 1)), beta: esc(fmtNum(Pm.beta ?? 1)), prior: esc(fmtNum(Pm.prior_strength ?? 20))})}</li>
     <li>${t('hist.how.fit', {text: fit})}</li>
     <li>${t('hist.how.one')}</li>
@@ -487,6 +562,7 @@ details{margin-top:8px;font-size:12px;color:var(--text-secondary)}
 .tabs button{font:inherit;background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--text-secondary);cursor:pointer}
 .tabs button[aria-selected="true"]{color:var(--text-primary);border-bottom-color:var(--s0);font-weight:600}
 select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)}
+.cand-caveat{font-size:12px;color:var(--text-secondary)}
 .method{margin:6px 0}.method summary{cursor:pointer;font-weight:600;padding:4px 0}
 .method-link{font:inherit;font-size:12px;background:none;border:0;padding:0;color:var(--s0);cursor:pointer;text-decoration:underline}
 .how li{margin:4px 0}.how{font-size:13px;color:var(--text-primary)}
@@ -566,6 +642,48 @@ function txt(parent, x, y, s, attrs={}){ const t = el('text', {x, y, ...attrs}, 
 function niceScale(v, n=4){ v = Math.max(v, 1e-9); const raw = v/n, p = Math.pow(10, Math.floor(Math.log10(raw)));
   const step = [1,2,5,10].map(m=>m*p).find(s=>s>=raw); const k = Math.ceil(v/step - 1e-9); return {max: k*step, step, k}; }
 
+// ---------------------------------------------------------------- candidate reference (#12)
+// Who is running, for which party, how the press places them, and whether each is in the selected poll
+// line-up and on YouTube in this window. Everyone stays listed, with or without YouTube coverage.
+const ckey = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+function renderCandidates(D, host){
+  const CR = ALL.candidates;
+  if (!CR || !CR.candidates || !CR.candidates.length) return;
+  const PR = ALL.poll_reference || {};
+  const avg = {}; Object.entries(PR.average || {}).forEach(([n, v]) => { if (v != null) avg[ckey(n)] = v; });
+  const polls = (PR.polls || []).filter(p => p.shares);
+  const R = D && Array.isArray(D.ranking) && D.state !== 'not_collected' ? D.ranking : null;   // null: no YouTube data
+  const yt = {}; (R || []).forEach(r => { yt[ckey(r.candidate)] = r; });
+  const ref = {}; CR.candidates.forEach(c => { ref[ckey(c.name)] = c; });
+  const label = {};
+  [...CR.candidates.map(c => c.name), ...Object.keys(PR.average || {}), ...(R || []).map(r => r.candidate)]
+    .forEach(n => { if (!label[ckey(n)]) label[ckey(n)] = n; });
+  const inS = k => k in avg;
+  const keys = Object.keys(label).sort((a, b) => (inS(b) - inS(a)) || ((avg[b] || 0) - (avg[a] || 0))
+    || (((yt[b] || {}).share || 0) - ((yt[a] || {}).share || 0)) || label[a].localeCompare(label[b]));
+  const link = (s, text) => `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">${text}</a>`;
+  const rows = keys.map(k => {
+    const c = ref[k], y = yt[k];
+    const party = !c ? '<span class="sub">—</span>' : `${c.party ? esc(c.party) : t('cand.independent')}${c.party_short ? ` <span class="sub">(${esc(c.party_short)})</span>` : ''}${c.note ? `<br><span class="sub">${t('cand.note.' + c.note)}</span>` : ''}`;
+    const pos = c ? link(c.position_source, t('cand.pos.' + c.position)) : '<span class="sub">—</span>';
+    const status = !c ? `<span class="sub">${t('cand.status.unlisted')}</span>`
+      : (c.declared ? t('cand.status.' + c.status, {date: esc(day(c.declared))}) : t('cand.status.' + c.status + '_nodate'))
+        + (c.caveat ? `<br><span class="cand-caveat">⚠ ${t('cand.caveat.' + c.caveat)}</span>` : '');
+    const scen = inS(k) ? `✓ <span class="sub">${pct(avg[k])}</span>` : '<span class="sub">—</span>';
+    const tube = !R ? '<span class="sub">—</span>' : y && y.n_videos ? t('cand.yt.videos', {n: int(y.n_videos), share: pct(y.share)})
+      : `<span class="sub">${t('cand.yt.none')}</span>`;
+    const src = c ? c.status_sources.map((s, i) => link(s, `[${i + 1}]`)).join(' ') : '';
+    return `<tr data-candidate="${esc(label[k])}"${inS(k) ? ' data-scenario="1"' : ''}${R && !(y && y.n_videos) ? ' data-no-youtube="1"' : ''}><td>${esc(label[k])}</td><td>${party}</td><td class="nw">${pos}</td><td>${status}</td><td class="num nw">${scen}</td><td class="num nw">${tube}</td><td class="nw">${src}</td></tr>`;
+  });
+  const nS = keys.filter(inS).length, nNo = R ? keys.filter(k => !(yt[k] && yt[k].n_videos)).length : null;
+  const scenario = polls.length ? t('cand.scenario', {list: polls.map(p => `${esc(p.institute || '?')}${p.hypothesis ? ` (${esc(p.hypothesis)})` : ''}`).join(', '), n: nS})
+    : nS ? t('cand.scenario_flat', {n: nS}) : t('cand.no_polls');
+  const cov = R ? t('cand.coverage', {n: nNo}) : t('cand.coverage_na');
+  const card = $(`<div class="card" id="candidate-reference"><h2>${t('cand.h')}</h2><p class="sub">${t('cand.sub', {date: esc(day(CR.verified))})} ${scenario} ${cov}</p><div class="scroll"><table><thead><tr><th>${t('col.candidate')}</th><th>${t('cand.col.party')}</th><th>${t('cand.col.position')}</th><th>${t('cand.col.status')}</th><th class="num">${t('cand.col.scenario')}</th><th class="num">${t('cand.col.youtube')}</th><th>${t('cand.col.sources')}</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></div>`);
+  host.appendChild(card);
+  return card;
+}
+
 // ---------------------------------------------------------------- methodology panels (#12)
 // What each number on the live tab is made of, with the settings this build actually used (meta.config,
 // the stance backend, the estimate's fit). Opened from the "How it's calculated" buttons on the cards.
@@ -625,6 +743,7 @@ app.innerHTML = '';
 if (!D || D.state === 'not_collected') {
   app.appendChild($(`<div class="banner" id="window-unavailable">${t('live.not_collected', {reason: esc(D ? tdata(D.reason) : t('live.no_data'))})}${D ? `<br><span class="sub">${t('live.not_collected_dates', {start: esc(dt(D.start)), end: esc(dt(D.end))})}</span>` : ''}</div>`));
   { const pc = document.getElementById('poll-reference'); if (pc) app.appendChild(pc); }
+  renderCandidates(D, app);
   CURRENT_DRAW = null; return;
 }
 const M = D.meta || {}, R = D.ranking, C = D.calib;
@@ -652,6 +771,7 @@ const cPoll = C ? card('poll', t('card.poll.h'), t('card.poll.sub', {alpha: fmt(
 const VE = M.vote_estimate || null;
 const cEst = VE ? card('estimate', t('card.est.h'), `${t('card.est.formula')} ${VE.fit.calibrated ? t('card.est.calibrated', {alpha: fmt(VE.fit.alpha,2), beta: fmt(VE.fit.beta,2)}) : t('card.est.uncalibrated')} ${t('card.est.disclaimer')}${mlink('estimate')}`) : null;
 { const pc = document.getElementById('poll-reference'); if (pc) app.appendChild(pc); }   // rendered server-side whenever the poll average has values
+renderCandidates(D, app);
 const cTrend = card('trend', t('card.trend.h'), t('card.trend.sub', {n: D.trend.series.length}));
 const ST = M.stance && M.stance.candidates ? M.stance : null;
 const cStance = ST ? card('stance', t('card.stance.h'), t('card.stance.sub', {method: esc(ST._backend || '?')}) + mlink('stance')) : null;
