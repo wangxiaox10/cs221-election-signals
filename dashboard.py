@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html as _html
 import json
+import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
@@ -19,6 +20,12 @@ import i18n
 import signup
 
 MAX_SERIES = 8          # categorical palette has 8 slots; the rest fold into "Other"
+CANDIDATES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "candidates_2027.json")
+CANDIDATE_POSITIONS = ("far_left", "radical_left", "left", "centre_left", "ecologist", "centre", "centre_right",
+                       "right", "sovereigntist", "far_right", "unaligned")
+CANDIDATE_STATUSES = ("declared", "withdrawn")
+CANDIDATE_NOTES = ("outside_primary", "primary_winner", "separate_after_primary", "independent_run", "own_movement")
+CANDIDATE_CAVEATS = ("eligibility_pending",)
 TREND_SERIES = 6
 
 
@@ -70,6 +77,45 @@ def prepare(rows, ranking, calib=None, meta=None) -> dict:
         "trend": trend, "heat": heat, "videos": vids,
         "n_videos": len(rows), "n_channels": len(channels),
     }
+
+
+def _source(src, where: str) -> dict:
+    url = (src or {}).get("url") or ""
+    if not url.startswith("https://"):
+        raise ValueError(f"{where}: a source needs an https:// url")
+    return {"title": str(src.get("title") or url), "url": url}
+
+
+def load_candidate_reference(path: str | None = CANDIDATES_FILE) -> dict | None:
+    """The candidate card's reference data (#12): party, press-described position, candidacy status
+    and source links, checked strictly so a bad entry fails the build instead of reaching the page.
+    None when there's no file (the card is then left out)."""
+    if not path or not os.path.isfile(path):
+        return None
+    raw = json.load(open(path, encoding="utf-8"))
+    verified = raw.get("_verified")
+    datetime.strptime(verified, "%Y-%m-%d")                     # a real date, or ValueError
+    out, seen = [], set()
+    for c in raw.get("candidates", []):
+        name = c.get("name")
+        if not name or name in seen:
+            raise ValueError(f"candidate without a name or listed twice: {name!r}")
+        seen.add(name)
+        for field, allowed in (("position", CANDIDATE_POSITIONS), ("status", CANDIDATE_STATUSES)):
+            if c.get(field) not in allowed:
+                raise ValueError(f"{name}: {field} {c.get(field)!r} is not one of {allowed}")
+        if c.get("note") not in (None, *CANDIDATE_NOTES) or c.get("caveat") not in (None, *CANDIDATE_CAVEATS):
+            raise ValueError(f"{name}: unknown note or caveat")
+        if c.get("declared"):
+            datetime.strptime(c["declared"], "%Y-%m-%d")
+        sources = [_source(x, name) for x in c.get("status_sources") or []]
+        if not sources:
+            raise ValueError(f"{name}: the candidacy status needs a source")
+        out.append({"name": name, "party": c.get("party"), "party_short": c.get("party_short"),
+                    "position": c["position"], "position_source": _source(c.get("position_source"), name),
+                    "status": c["status"], "declared": c.get("declared"), "status_sources": sources,
+                    "note": c.get("note"), "caveat": c.get("caveat")})
+    return {"verified": verified, "candidates": out}
 
 
 def _pct(x) -> str:
@@ -141,7 +187,8 @@ def render_poll_reference(meta: dict | None, lang: str = i18n.DEFAULT) -> str:
             f'{est_head}</tr></thead><tbody>{"".join(body)}</tbody></table></div></div>')
 
 
-def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_window=None, backtest=None) -> str:
+def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_window=None, backtest=None,
+                    candidates: str | None = CANDIDATES_FILE) -> str:
     """Two tabs: the current outlook (one precomputed view per lookback window) and the Historical
     Backtests tab (a saved backtest_report.py report, or the official-results-only fallback).
 
@@ -162,9 +209,9 @@ def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_
         backtest = empty_report()
     custom = meta.get("title")          # a caller's own title is shown as is; the default one is translated
     title = _html.escape(custom or i18n.t("title", i18n.DEFAULT))
-    data = {"title": custom, "windows": windows,
+    data = {"title": custom, "windows": windows, "candidates": load_candidate_reference(candidates),
             "default_window": str(default_window or next(iter(windows))), "backtest": backtest,
-            "demo": bool(meta.get("demo"))}
+            "demo": bool(meta.get("demo")), "poll_reference": meta.get("poll_reference")}
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     catalog = json.dumps(i18n.catalog(), ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", title).replace("__LANG__", i18n.DEFAULT)
@@ -177,7 +224,8 @@ WINDOW_KEYS = {"7": "tr.period.1", "14": "tr.period.2", "30": "tr.period.4"}   #
 
 
 def build_history_dashboard(trends: dict, backtest=None, generated_at: str | None = None,
-                            default_window: str = "30", outlook: dict | None = None) -> str:
+                            default_window: str = "30", outlook: dict | None = None,
+                            candidates: str | None = CANDIDATES_FILE) -> str:
     """Render the saved outlook charts, weekly stance trends and the Historical tab."""
     from datetime import date, datetime, time
     import trend_history as th
@@ -195,13 +243,16 @@ def build_history_dashboard(trends: dict, backtest=None, generated_at: str | Non
     outlook_windows = (outlook or {}).get("windows") or {}
     data = {"title": None, "windows": outlook_windows or windows, "default_window": default_window,
             "backtest": backtest, "trends": trends, "meta": {"generated_at": generated_at or ""},
-            "demo": False}
+            "demo": False, "candidates": load_candidate_reference(candidates)}
     if outlook_windows:
         data["trend_windows"] = windows
         data["trend_window_keys"] = WINDOW_KEYS
     else:
         data["window_keys"] = WINDOW_KEYS
-    outlook_meta = outlook_windows.get(default_window, {}).get("meta")
+    outlook_meta = (outlook_windows.get(default_window, {}).get("meta")
+                    or outlook_windows.get((outlook or {}).get("default_window"), {}).get("meta")
+                    or {})
+    data["poll_reference"] = outlook_meta.get("poll_reference")
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     catalog = json.dumps(i18n.catalog(), ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", _html.escape(i18n.t("title", i18n.DEFAULT))).replace("__LANG__", i18n.DEFAULT)
@@ -243,6 +294,7 @@ function renderCommenters(D, section){
   const card = (id, h, sub, parent=app) => { const c = $(`<div class="card" id="${id}"><h2>${h}</h2><p class="sub">${sub}</p><div class="chart"></div></div>`); parent.appendChild(c); return c.querySelector('.chart'); };
   const cShare = R.length ? card('cshare', t('tr.cshare.h'), t('tr.cshare.sub')) : null;
   const draws = renderTrendCards(app, card);
+  if (!section) renderCandidates(null, app);       // weekly-only page: reference data, no window coverage
   function drawCShare(host){
     host.innerHTML=''; const W = host.clientWidth || 640, rowH = 28, L = Math.min(170, W*0.38), Rm = 56, T0 = 8;
     const H = T0 + R.length*rowH + 24, svg = el('svg', {width:W, height:H}, host);
@@ -510,6 +562,7 @@ details{margin-top:8px;font-size:12px;color:var(--text-secondary)}
 .tabs button{font:inherit;background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--text-secondary);cursor:pointer}
 .tabs button[aria-selected="true"]{color:var(--text-primary);border-bottom-color:var(--s0);font-weight:600}
 select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)}
+.cand-caveat{font-size:12px;color:var(--text-secondary)}
 .how li{margin:4px 0}.how{font-size:13px;color:var(--text-primary)}
 .pos{color:var(--neg)}.neg{color:var(--pos)}
 @media (max-width:520px){.viz-root{padding:12px}.grid2{grid-template-columns:1fr}
@@ -587,6 +640,48 @@ function txt(parent, x, y, s, attrs={}){ const t = el('text', {x, y, ...attrs}, 
 function niceScale(v, n=4){ v = Math.max(v, 1e-9); const raw = v/n, p = Math.pow(10, Math.floor(Math.log10(raw)));
   const step = [1,2,5,10].map(m=>m*p).find(s=>s>=raw); const k = Math.ceil(v/step - 1e-9); return {max: k*step, step, k}; }
 
+// ---------------------------------------------------------------- candidate reference (#12)
+// Who is running, for which party, how the press places them, and whether each is in the selected poll
+// line-up and on YouTube in this window. Everyone stays listed, with or without YouTube coverage.
+const ckey = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+function renderCandidates(D, host){
+  const CR = ALL.candidates;
+  if (!CR || !CR.candidates || !CR.candidates.length) return;
+  const PR = ALL.poll_reference || {};
+  const avg = {}; Object.entries(PR.average || {}).forEach(([n, v]) => { if (v != null) avg[ckey(n)] = v; });
+  const polls = (PR.polls || []).filter(p => p.shares);
+  const R = D && Array.isArray(D.ranking) && D.state !== 'not_collected' ? D.ranking : null;   // null: no YouTube data
+  const yt = {}; (R || []).forEach(r => { yt[ckey(r.candidate)] = r; });
+  const ref = {}; CR.candidates.forEach(c => { ref[ckey(c.name)] = c; });
+  const label = {};
+  [...CR.candidates.map(c => c.name), ...Object.keys(PR.average || {}), ...(R || []).map(r => r.candidate)]
+    .forEach(n => { if (!label[ckey(n)]) label[ckey(n)] = n; });
+  const inS = k => k in avg;
+  const keys = Object.keys(label).sort((a, b) => (inS(b) - inS(a)) || ((avg[b] || 0) - (avg[a] || 0))
+    || (((yt[b] || {}).share || 0) - ((yt[a] || {}).share || 0)) || label[a].localeCompare(label[b]));
+  const link = (s, text) => `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">${text}</a>`;
+  const rows = keys.map(k => {
+    const c = ref[k], y = yt[k];
+    const party = !c ? '<span class="sub">—</span>' : `${c.party ? esc(c.party) : t('cand.independent')}${c.party_short ? ` <span class="sub">(${esc(c.party_short)})</span>` : ''}${c.note ? `<br><span class="sub">${t('cand.note.' + c.note)}</span>` : ''}`;
+    const pos = c ? link(c.position_source, t('cand.pos.' + c.position)) : '<span class="sub">—</span>';
+    const status = !c ? `<span class="sub">${t('cand.status.unlisted')}</span>`
+      : (c.declared ? t('cand.status.' + c.status, {date: esc(day(c.declared))}) : t('cand.status.' + c.status + '_nodate'))
+        + (c.caveat ? `<br><span class="cand-caveat">⚠ ${t('cand.caveat.' + c.caveat)}</span>` : '');
+    const scen = inS(k) ? `✓ <span class="sub">${pct(avg[k])}</span>` : '<span class="sub">—</span>';
+    const tube = !R ? '<span class="sub">—</span>' : y && y.n_videos ? t('cand.yt.videos', {n: int(y.n_videos), share: pct(y.share)})
+      : `<span class="sub">${t('cand.yt.none')}</span>`;
+    const src = c ? c.status_sources.map((s, i) => link(s, `[${i + 1}]`)).join(' ') : '';
+    return `<tr data-candidate="${esc(label[k])}"${inS(k) ? ' data-scenario="1"' : ''}${R && !(y && y.n_videos) ? ' data-no-youtube="1"' : ''}><td>${esc(label[k])}</td><td>${party}</td><td class="nw">${pos}</td><td>${status}</td><td class="num nw">${scen}</td><td class="num nw">${tube}</td><td class="nw">${src}</td></tr>`;
+  });
+  const nS = keys.filter(inS).length, nNo = R ? keys.filter(k => !(yt[k] && yt[k].n_videos)).length : null;
+  const scenario = polls.length ? t('cand.scenario', {list: polls.map(p => `${esc(p.institute || '?')}${p.hypothesis ? ` (${esc(p.hypothesis)})` : ''}`).join(', '), n: nS})
+    : nS ? t('cand.scenario_flat', {n: nS}) : t('cand.no_polls');
+  const cov = R ? t('cand.coverage', {n: nNo}) : t('cand.coverage_na');
+  const card = $(`<div class="card" id="candidate-reference"><h2>${t('cand.h')}</h2><p class="sub">${t('cand.sub', {date: esc(day(CR.verified))})} ${scenario} ${cov}</p><div class="scroll"><table><thead><tr><th>${t('col.candidate')}</th><th>${t('cand.col.party')}</th><th>${t('cand.col.position')}</th><th>${t('cand.col.status')}</th><th class="num">${t('cand.col.scenario')}</th><th class="num">${t('cand.col.youtube')}</th><th>${t('cand.col.sources')}</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></div>`);
+  host.appendChild(card);
+  return card;
+}
+
 // ---------------------------------------------------------------- current outlook (one lookback window)
 function renderLive(D){
 if (D && D.kind === 'commenters') return renderCommenters(D);
@@ -596,6 +691,7 @@ app.innerHTML = '';
 if (!D || D.state === 'not_collected') {
   app.appendChild($(`<div class="banner" id="window-unavailable">${t('live.not_collected', {reason: esc(D ? tdata(D.reason) : t('live.no_data'))})}${D ? `<br><span class="sub">${t('live.not_collected_dates', {start: esc(dt(D.start)), end: esc(dt(D.end))})}</span>` : ''}</div>`));
   { const pc = document.getElementById('poll-reference'); if (pc) app.appendChild(pc); }
+  renderCandidates(D, app);
   CURRENT_DRAW = null; return;
 }
 const M = D.meta || {}, R = D.ranking, C = D.calib;
@@ -622,6 +718,7 @@ const cPoll = C ? card('poll', t('card.poll.h'), t('card.poll.sub', {alpha: fmt(
 const VE = M.vote_estimate || null;
 const cEst = VE ? card('estimate', t('card.est.h'), `${t('card.est.formula')} ${VE.fit.calibrated ? t('card.est.calibrated', {alpha: fmt(VE.fit.alpha,2), beta: fmt(VE.fit.beta,2)}) : t('card.est.uncalibrated')} ${t('card.est.disclaimer')}`) : null;
 { const pc = document.getElementById('poll-reference'); if (pc) app.appendChild(pc); }   // rendered server-side whenever the poll average has values
+renderCandidates(D, app);
 const cTrend = card('trend', t('card.trend.h'), t('card.trend.sub', {n: D.trend.series.length}));
 const ST = M.stance && M.stance.candidates ? M.stance : null;
 const cStance = ST ? card('stance', t('card.stance.h'), t('card.stance.sub', {method: esc(ST._backend || '?')})) : null;

@@ -82,6 +82,26 @@ The tab is built to take more elections later: the 2024 European and legislative
 
 **Tests.** `python test_lookback_backtest.py` covers the report, window boundaries, missing data and window switching. The navigation check drives the page in jsdom when Node and `jsdom` are installed (`npm install jsdom`), and is skipped otherwise.
 
+## Candidate reference card (#12)
+
+The live tab lists every candidate the dashboard tracks on YouTube or finds in `polls_2027.csv`, with:
+- **party**;
+- **position**: how a linked press article describes the candidate or their party, with AFP's wording where available. The dashboard doesn't classify anyone itself;
+- **candidacy status** and declaration date, linked to news reports;
+- whether they're **in the selected poll line-up**, with their poll average, and which polls set that line-up;
+- their **YouTube coverage** in the selected window.
+
+Candidates with no YouTube videos stay in the table, marked "no videos (kept)". A polled name missing from the list still appears, as "not in the reference list". The card shows the date the list was last verified, and is translated like the rest of the page.
+
+**Updating the list.** The data lives in `candidates_2027.json`:
+1. Change the entry.
+2. Set `_verified` to the day you checked.
+3. Run `python test_candidates.py`.
+
+The build refuses an entry with an unknown position, status, note or caveat, a source that isn't `https://`, a missing status source, a malformed date, or a duplicate name. The test also checks that everyone in `candidate_ranker.DEFAULT_CANDIDATES` and `polls_2027.csv` has an entry.
+
+New positions, notes or caveats need a key in `dashboard.py` (`CANDIDATE_POSITIONS`, `CANDIDATE_NOTES`, `CANDIDATE_CAVEATS`) and its text in all three languages in `i18n.py` (`cand.*`).
+
 ## Languages: English, Français, 简体中文 (#38)
 
 The dashboard opens in **English**. The switch at the top right changes every part of both tabs to French or Simplified Chinese: navigation, charts and tooltips, table headings, dates and numbers (`12.3%` / `12,3 %`, `Apr 8, 2022` / `8 avr. 2022` / `2022年4月8日`), coverage and missing-data states, methodology and caveats. Candidate names, channel names, source links and original video titles stay as they are.

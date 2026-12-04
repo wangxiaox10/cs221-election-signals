@@ -701,6 +701,68 @@ MESSAGES: dict[str, dict[str, str]] = {
     "tr.table.result": _m("Résultat", "Result", "结果"),
     "tr.table.momentum": _m("Inertie", "Momentum", "惯性"),
     "tr.table.not_polled": _m("absent du sondage", "not in the poll", "未在民调中"),
+
+    # ------------------------------------------------------------------ candidate reference card (#12)
+    "cand.h": _m("Candidats", "Candidates", "候选人"),
+    "cand.sub": _m(
+        "Liste de référence vérifiée le {date}. Parti et candidature d'après la presse (liens [1], [2]) ; la position "
+        "reprend la façon dont l'article lié décrit le candidat ou son parti, ce n'est pas un classement fait par ce "
+        "tableau de bord.",
+        "Reference list, last verified {date}. Party and candidacy come from news reports (links [1], [2]); the "
+        "position is how the linked article describes the candidate or their party, not a classification made by "
+        "this dashboard.",
+        "参考名单，最近核实于 {date}。政党与参选情况来自新闻报道（链接 [1]、[2]）；“立场”沿用所链接文章对候选人或其政党的"
+        "描述，并非本仪表板的分类。"),
+    "cand.scenario": _m("Configuration de sondage retenue ({n} candidats) : {list}.",
+                        "Selected poll line-up ({n} candidates): {list}.", "所选民调候选人组合（{n} 位）：{list}。"),
+    "cand.scenario_flat": _m("Configuration de sondage retenue : {n} candidats.", "Selected poll line-up: {n} candidates.",
+                             "所选民调候选人组合：{n} 位。"),
+    "cand.no_polls": _m("Aucune configuration de sondage pour cette période.", "No poll line-up for this window.",
+                        "该时段没有民调候选人组合。"),
+    "cand.coverage": _m("{n} candidats n'ont aucune vidéo YouTube sur cette période et restent dans le tableau.",
+                        "{n} candidates have no YouTube video in this window and stay in the table.",
+                        "{n} 位候选人在该时段没有 YouTube 视频，仍保留在表中。"),
+    "cand.coverage_na": _m("Couverture YouTube indisponible pour cette période.",
+                           "YouTube coverage isn't available for this window.", "该时段没有 YouTube 覆盖数据。"),
+    "cand.col.party": _m("Parti", "Party", "政党"),
+    "cand.col.position": _m("Position (selon la presse)", "Position (as the press puts it)", "立场（据媒体描述）"),
+    "cand.col.status": _m("Candidature", "Candidacy", "参选情况"),
+    "cand.col.scenario": _m("Dans le sondage", "In the poll", "在民调中"),
+    "cand.col.youtube": _m("YouTube (période)", "YouTube (window)", "YouTube（该时段）"),
+    "cand.col.sources": _m("Sources", "Sources", "来源"),
+    "cand.independent": _m("Sans étiquette", "Independent", "无党派"),
+    "cand.note.outside_primary": _m("hors de la primaire du PS", "running outside the PS primary", "未参加社会党初选"),
+    "cand.note.primary_winner": _m("vainqueur de la primaire PS–Place publique (11 oct. 2026)",
+                                   "won the PS–Place publique primary (11 Oct 2026)",
+                                   "赢得社会党–公共广场初选（2026年10月11日）"),
+    "cand.note.separate_after_primary": _m("candidate seule après l'abandon de la primaire de la gauche unitaire",
+                                           "running separately after the united-left primary was abandoned",
+                                           "左翼联合初选取消后单独参选"),
+    "cand.note.independent_run": _m("candidature indépendante", "independent run", "以独立身份参选"),
+    "cand.note.own_movement": _m("son propre mouvement", "own movement", "自建运动"),
+    "cand.pos.far_left": _m("Extrême gauche", "Far left", "极左"),
+    "cand.pos.radical_left": _m("Gauche radicale", "Radical left", "激进左翼"),
+    "cand.pos.left": _m("Gauche", "Left", "左翼"),
+    "cand.pos.centre_left": _m("Centre gauche", "Centre-left", "中左"),
+    "cand.pos.ecologist": _m("Écologiste", "Ecologist", "生态主义"),
+    "cand.pos.centre": _m("Centre", "Centre", "中间派"),
+    "cand.pos.centre_right": _m("Centre droit", "Centre-right", "中右"),
+    "cand.pos.right": _m("Droite", "Right", "右翼"),
+    "cand.pos.sovereigntist": _m("Souverainiste", "Sovereigntist", "主权主义"),
+    "cand.pos.far_right": _m("Extrême droite", "Far right", "极右"),
+    "cand.pos.unaligned": _m("Ni droite ni gauche (revendiqué)", "Neither left nor right (self-described)",
+                             "自称不分左右"),
+    "cand.status.declared": _m("Déclaré(e), {date}", "Declared, {date}", "已宣布参选，{date}"),
+    "cand.status.declared_nodate": _m("Déclaré(e)", "Declared", "已宣布参选"),
+    "cand.status.withdrawn": _m("Retiré(e), {date}", "Withdrawn, {date}", "已退出，{date}"),
+    "cand.status.withdrawn_nodate": _m("Retiré(e)", "Withdrawn", "已退出"),
+    "cand.status.unlisted": _m("Absent de la liste de référence", "Not in the reference list", "不在参考名单中"),
+    "cand.caveat.eligibility_pending": _m(
+        "Éligibilité suspendue à un arrêt attendu de la Cour de cassation (au plus tard début janvier 2027).",
+        "Eligibility depends on a pending Court of Cassation ruling (expected by early January 2027).",
+        "能否参选取决于最高法院尚未作出的裁决（预计最迟于2027年1月初）。"),
+    "cand.yt.videos": _m("{n} vidéos · {share}", "{n} videos · {share}", "{n} 个视频 · {share}"),
+    "cand.yt.none": _m("aucune vidéo (gardé)", "no videos (kept)", "无视频（保留）"),
 }
 
 DATA_PHRASES = [k for k in MESSAGES if k.startswith("data.")]
