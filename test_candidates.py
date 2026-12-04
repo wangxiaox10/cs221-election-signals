@@ -78,7 +78,7 @@ def _card(html_path):
     if not node or subprocess.run([node, "-e", "require('jsdom')"], capture_output=True, cwd=ROOT).returncode:
         return None
     out = subprocess.run([node, os.path.join(ROOT, "tools", "candidate_card.js"), html_path],
-                         capture_output=True, text=True, cwd=ROOT, timeout=180)
+                         capture_output=True, text=True, encoding="utf-8", cwd=ROOT, timeout=180)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
