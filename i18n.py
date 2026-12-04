@@ -743,10 +743,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "若前两名得分相差不足 0.15，则视为中立。"),
     "meth.st.lexicon": _m(
         "<b>Classifieur : lexique.</b> Des mots-indices en français, avec gestion de la négation, hors ligne. C'est un "
-        "plancher faible : le classifieur sémantique (NLI) est plus fiable quand il est disponible.",
-        "<b>Classifier: lexicon.</b> French cue words with negation handling, offline. It's a weak floor: the "
-        "semantic (NLI) classifier is more reliable when it's available.",
-        "<b>分类器：词典。</b>离线的法语提示词，处理否定。这只是较弱的下限：可用时语义（NLI）分类器更可靠。"),
+        "classifieur de référence ; ses performances par rapport au NLI restent à mesurer sur des données annotées.",
+        "<b>Classifier: lexicon.</b> French cue words with negation handling, offline. This is the baseline "
+        "classifier. Its performance relative to NLI still needs to be measured on labelled data.",
+        "<b>分类器：词典。</b>离线使用法语提示词并处理否定。这是基线分类器，与 NLI 的表现差异仍需通过标注数据评估。"),
     "meth.st.dedup": _m(
         "<b>Un avis par personne.</b> Chaque commentateur compte une fois par candidat : la majorité de ses "
         "commentaires, égalité → neutre. Cent commentaires d'une même personne pèsent comme un seul.",
@@ -781,11 +781,18 @@ MESSAGES: dict[str, dict[str, str]] = {
     "meth.est.h": _m("Score YouTube exploratoire", "Exploratory YouTube score", "YouTube 探索性评分"),
     "meth.est.formula": _m(
         "<b>Formule.</b> estimation ∝ attention<sup>α</sup> × (soutien ramené vers la moyenne ÷ soutien moyen)"
-        "<sup>β</sup>, puis normalisée à 100 % sur les candidats du sondage.",
+        "<sup>β</sup>. {normalization}",
         "<b>Formula.</b> estimate ∝ attention<sup>α</sup> × (support shrunk towards the mean ÷ mean support)"
-        "<sup>β</sup>, then normalised to 100% over the poll's candidates.",
-        "<b>公式。</b>估计 ∝ 关注度<sup>α</sup> × （向均值收缩的支持度 ÷ 平均支持度）<sup>β</sup>，再在民调候选人上归一化为 "
-        "100%。"),
+        "<sup>β</sup>. {normalization}",
+        "<b>公式。</b>估计 ∝ 关注度<sup>α</sup> × （向均值收缩的支持度 ÷ 平均支持度）<sup>β</sup>。{normalization}"),
+    "meth.est.poll_field": _m(
+        "La comparaison utilise les candidats du sondage et reprend le total de leurs intentions de vote.",
+        "The comparison uses the poll's candidates and scales the scores to their total in the poll.",
+        "比较仅纳入民调列出的候选人，并将评分缩放至这些候选人在民调中的支持率总和。"),
+    "meth.est.all_candidates": _m(
+        "Les scores sont normalisés à 100 % sur l'ensemble des candidats de l'estimation.",
+        "Scores are normalised to 100% across all candidates in the estimate.",
+        "在估计涵盖的所有候选人中，评分归一化至 100%。"),
     "meth.est.inputs": _m(
         "<b>Données.</b> La part d'attention ci-dessus et le soutien parmi les commentateurs uniques, ramené vers le "
         "soutien moyen avec {prior} pseudo-commentateurs : un petit échantillon bouge à peine l'estimation.",
@@ -794,12 +801,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "<b>输入。</b>上方的关注度份额，以及唯一评论者中的支持度（以 {prior} 位伪评论者向平均支持度收缩）：小样本几乎不会改变"
         "估计。"),
     "meth.est.calibrated": _m(
-        "<b>Calibrage.</b> α et β sont choisis sur une grille pour minimiser l'erreur moyenne face à la moyenne des "
-        "sondages ({n} candidats sondés avec des vidéos) : ici α = {alpha}, β = {beta}.",
-        "<b>Calibration.</b> α and β are picked on a grid to minimise the mean error against the poll average ({n} "
-        "polled candidates with videos): here α = {alpha}, β = {beta}.",
-        "<b>校准。</b>α 和 β 在网格上选取，使其与民调平均的平均误差最小（{n} 位有视频的受访候选人）：此处 α = {alpha}，"
-        "β = {beta}。"),
+        "<b>Calibrage.</b> Une recherche sur grille minimise l'erreur absolue moyenne sur tous les candidats de la "
+        "moyenne des sondages. Ici, {n} candidats sondés ont de l'attention et α = {alpha}, β = {beta}.",
+        "<b>Calibration.</b> A grid search minimises mean absolute error across all candidates in the poll average. "
+        "Here, {n} polled candidates have YouTube attention and α = {alpha}, β = {beta}.",
+        "<b>校准。</b>网格搜索将民调平均中所有候选人的平均绝对误差最小化。此处有 {n} 位民调候选人获得 YouTube 关注，"
+        "α = {alpha}，β = {beta}。"),
     "meth.est.uncalibrated": _m(
         "<b>Calibrage.</b> Il faut au moins 4 candidats sondés ayant des vidéos pour ajuster α et β ; sinon α = β = 1, "
         "estimation non calibrée.",
@@ -824,11 +831,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "<b>不确定性。</b>90% 区间来自 2,000 次抽样：关注度按其自助区间，支持度按其 Beta 后验分布。"),
     "meth.est.validation": _m(
         "<b>Validation.</b> L'erreur « laisser-un-de-côté » sur le même sondage n'est qu'un diagnostic, pas un test de "
-        "prévision. Le test de prévision est le rejeu de 2022 (onglet Rétrospectives). Expérimental : ce n'est pas une "
-        "prévision.",
-        "<b>Validation.</b> The leave-one-out error on the same poll is only a diagnostic, not a forecast test. The "
-        "forecast test is the 2022 replay (Historical tab). Experimental: this is not a forecast.",
-        "<b>验证。</b>同一民调上的留一误差只是诊断，并非预测检验。预测检验见 2022 年重放（回测标签页）。实验性：这不是预测。"),
+        "prévision. L'onglet Rétrospectives présente les comparaisons historiques de 2022 disponibles.",
+        "<b>Validation.</b> Leave-one-out within the same poll average is a diagnostic, not a forecast test. "
+        "The Historical tab shows the available 2022 backtest comparisons.",
+        "<b>验证。</b>同一民调平均中的留一误差仅用于诊断。回测标签页展示已有的 2022 年历史比较。"),
     "meth.est.unavailable_when": _m(
         "<b>Indisponible quand</b> aucun candidat n'a d'attention YouTube dans la période.",
         "<b>Unavailable when</b> no candidate has YouTube attention in the window.",

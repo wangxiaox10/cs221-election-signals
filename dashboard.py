@@ -596,8 +596,9 @@ function renderMethodology(D, host){
     li('meth.st.limits'),
   ] : [li('meth.st.unavailable')];
   const F = VE ? VE.fit || {} : null;
-  const est = VE ? [
-    li('meth.est.formula'),
+  const hasPollField = VE && VE.table.some(r => r.poll != null);
+  const est = VE && F.status !== 'insufficient_data' ? [
+    li('meth.est.formula', {normalization: t(hasPollField ? 'meth.est.poll_field' : 'meth.est.all_candidates')}),
     li('meth.est.inputs', {prior: n(F.prior_strength)}),
     li(F.calibrated ? 'meth.est.calibrated' : 'meth.est.uncalibrated', {alpha: n(F.alpha), beta: n(F.beta), n: int(F.n_common || 0)}),
     li('meth.est.field', {missing: (F.missing_youtube || []).length ? t('meth.est.missing', {names: F.missing_youtube.map(esc).join(', ')}) : ''}),

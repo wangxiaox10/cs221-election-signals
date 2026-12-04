@@ -60,6 +60,7 @@ def test_three_panels_describe_the_settings_this_build_used():
     est = " ".join(secs["method-estimate"]["items"])
     fit = meta["vote_estimate"]["fit"]
     assert f"{fit['prior_strength']:g} pseudo-commenters" in est and "not a forecast" in est
+    assert "scales the scores to their total in the poll" in est
     assert ("α = β = 1" in est) != bool(fit["calibrated"])
     # each card's button opens its own panel and leaves the tab in the URL alone
     assert {b["method"]: b["card"] for b in en["buttons"]} == {"attention": "share", "stance": "stance", "estimate": "estimate"}
