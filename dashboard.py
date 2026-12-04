@@ -211,7 +211,7 @@ def build_dashboard(rows, ranking, calib=None, meta=None, windows=None, default_
     title = _html.escape(custom or i18n.t("title", i18n.DEFAULT))
     data = {"title": custom, "windows": windows, "candidates": load_candidate_reference(candidates),
             "default_window": str(default_window or next(iter(windows))), "backtest": backtest,
-            "demo": bool(meta.get("demo"))}
+            "demo": bool(meta.get("demo")), "poll_reference": meta.get("poll_reference")}
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     catalog = json.dumps(i18n.catalog(), ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", title).replace("__LANG__", i18n.DEFAULT)
@@ -249,7 +249,10 @@ def build_history_dashboard(trends: dict, backtest=None, generated_at: str | Non
         data["trend_window_keys"] = WINDOW_KEYS
     else:
         data["window_keys"] = WINDOW_KEYS
-    outlook_meta = outlook_windows.get(default_window, {}).get("meta")
+    outlook_meta = (outlook_windows.get(default_window, {}).get("meta")
+                    or outlook_windows.get((outlook or {}).get("default_window"), {}).get("meta")
+                    or {})
+    data["poll_reference"] = outlook_meta.get("poll_reference")
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     catalog = json.dumps(i18n.catalog(), ensure_ascii=False).replace("</", "<\\/")
     return (TEMPLATE.replace("__TITLE__", _html.escape(i18n.t("title", i18n.DEFAULT))).replace("__LANG__", i18n.DEFAULT)
@@ -621,7 +624,7 @@ const ckey = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 function renderCandidates(D, host){
   const CR = ALL.candidates;
   if (!CR || !CR.candidates || !CR.candidates.length) return;
-  const M = (D && D.meta) || {}, PR = M.poll_reference || {};
+  const PR = ALL.poll_reference || {};
   const avg = {}; Object.entries(PR.average || {}).forEach(([n, v]) => { if (v != null) avg[ckey(n)] = v; });
   const polls = (PR.polls || []).filter(p => p.shares);
   const R = D && Array.isArray(D.ranking) && D.state !== 'not_collected' ? D.ranking : null;   // null: no YouTube data

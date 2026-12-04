@@ -125,21 +125,48 @@ def test_live_page_card_tracks_the_scenario_and_youtube_coverage_per_window():
 
 
 def test_card_on_a_window_that_was_not_collected_and_on_the_weekly_page():
-    short_dir, _, _, _ = tl._live_run(days=7)
-    res = _card(os.path.join(short_dir, "d.html"))
-    if res is None:
-        print("  (skipped jsdom check: node with jsdom not available)")
-        return
-    v30 = next(v for v in res["views"] if v["lang"] == "en" and v["window"] == "30")
-    assert res["errors"] == [] and v30["present"]
-    assert "isn't available" in v30["sub"] and all(r["cells"][5] == "—" and not r["noYoutube"] for r in v30["rows"])
-    # the published weekly-only page (no saved outlook) still lists the candidates
-    html = dashboard.build_history_dashboard(_empty_trends())
-    path = os.path.join(tempfile.mkdtemp(), "h.html")
-    open(path, "w", encoding="utf-8").write(html)
-    res = _card(path)
-    assert res["errors"] == [] and all(v["present"] for v in res["views"])
-    assert all(r["cells"][5] == "—" for v in res["views"] for r in v["rows"])
+    with tempfile.TemporaryDirectory() as d:
+        polls = os.path.join(d, "p.json")
+        with open(polls, "w", encoding="utf-8") as f:
+            json.dump({"Marine Le Pen": 30, "Zoé Inconnue": 1}, f)
+        short_dir, live_html, outlook, _ = tl._live_run(days=7, extra=["--polls", polls])
+        trends = _empty_trends()
+        saved_html = dashboard.build_history_dashboard(trends, outlook=outlook)
+        saved_path = os.path.join(d, "saved.html")
+        with open(saved_path, "w", encoding="utf-8") as f:
+            f.write(saved_html)
+        assert "meta" not in outlook["windows"]["30"]
+        for page, path in ((live_html, os.path.join(short_dir, "d.html")), (saved_html, saved_path)):
+            assert 'id="poll-reference"' in page
+            payload = json.loads(page.split("const ALL = ", 1)[1].split(";\n", 1)[0])
+            assert payload["poll_reference"]["average"] == {"Marine Le Pen": 30, "Zoé Inconnue": 1}
+            res = _card(path)
+            if res is None:
+                continue
+            assert res["errors"] == []
+            by = {(v["lang"], v["window"]): v for v in res["views"]}
+            def poll_cells(view):
+                return {r["name"]: r["cells"][4] for r in view["rows"] if r["scenario"]}
+
+            for lang in ("en", "fr", "zh-CN"):
+                v7, v30 = by[(lang, "7")], by[(lang, "30")]
+                assert v30["present"]
+                assert all(r["cells"][5] == "—" and not r["noYoutube"] for r in v30["rows"])
+                assert set(poll_cells(v30)) == {"Marine Le Pen", "Zoé Inconnue"}
+                assert poll_cells(v30) == poll_cells(v7)
+            assert "30.0%" in poll_cells(by[("en", "30")])["Marine Le Pen"]
+            assert "isn't available" in by[("en", "30")]["sub"]
+
+        # The weekly-only page has no saved poll lineup or YouTube coverage.
+        path = os.path.join(d, "weekly.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(dashboard.build_history_dashboard(trends))
+        res = _card(path)
+        if res is None:
+            print("  (skipped jsdom check: node with jsdom not available)")
+            return
+        assert res["errors"] == [] and all(v["present"] for v in res["views"])
+        assert all(r["cells"][5] == "—" and not r["scenario"] for v in res["views"] for r in v["rows"])
 
 
 def _empty_trends():
