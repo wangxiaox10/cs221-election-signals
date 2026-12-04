@@ -563,6 +563,8 @@ details{margin-top:8px;font-size:12px;color:var(--text-secondary)}
 .tabs button[aria-selected="true"]{color:var(--text-primary);border-bottom-color:var(--s0);font-weight:600}
 select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)}
 .cand-caveat{font-size:12px;color:var(--text-secondary)}
+.method{margin:6px 0}.method summary{cursor:pointer;font-weight:600;padding:4px 0}
+.method-link{font:inherit;font-size:12px;background:none;border:0;padding:0;color:var(--s0);cursor:pointer;text-decoration:underline}
 .how li{margin:4px 0}.how{font-size:13px;color:var(--text-primary)}
 .pos{color:var(--neg)}.neg{color:var(--pos)}
 @media (max-width:520px){.viz-root{padding:12px}.grid2{grid-template-columns:1fr}
@@ -682,6 +684,56 @@ function renderCandidates(D, host){
   return card;
 }
 
+// ---------------------------------------------------------------- methodology panels (#12)
+// What each number on the live tab is made of, with the settings this build actually used (meta.config,
+// the stance backend, the estimate's fit). Opened from the "How it's calculated" buttons on the cards.
+function renderMethodology(D, host){
+  const M = D.meta || {}, cfg = M.config || {}, fw = cfg.field_weights || {};
+  const ST = M.stance && M.stance.candidates ? M.stance : null, VE = M.vote_estimate || null;
+  const n = (x, d = '—') => x == null ? d : esc(fmtNum(x));
+  const clip = (c) => Array.isArray(c) ? `[${n(c[0])}, ${n(c[1])}]` : '—';
+  const li = (k, a = {}) => `<li>${t(k, a)}</li>`;
+  const section = (id, h, items, open) => `<details class="method" id="method-${id}"${open ? ' open' : ''}><summary>${h}</summary><ul class="how">${items.join('')}</ul></details>`;
+  const att = [
+    li('meth.att.inputs', {ch: int(D.n_channels || 0), v: int(D.n_videos || 0), reach: esc(cfg.reach_field || 'viewCount')}),
+    li('meth.att.attribution', {title: n(fw.title), tags: n(fw.tags), desc: n(fw.description), chars: n(cfg.description_chars), share: n(cfg.description_only_share)}),
+    li('meth.att.multi'),
+    li('meth.att.weight', {tau: n(cfg.view_saturation_days), k: n(cfg.reach_exponent), oclip: clip(cfg.outperf_clip), beta: n(cfg.outperf_beta),
+                           eclip: clip(cfg.engagement_clip), gamma: n(cfg.engagement_gamma), half: n(cfg.half_life_days), damp: n(cfg.channel_damping)}),
+    li('meth.att.dedup', {days: n(cfg.dedup_window_days)}),
+    li('meth.att.share', {boot: int(cfg.n_bootstrap || 0)}),
+    li('meth.att.limits'),
+  ];
+  const sta = ST ? [
+    li('meth.st.inputs'),
+    li('meth.st.target'),
+    li(ST._backend === 'nli' ? 'meth.st.nli' : 'meth.st.lexicon'),
+    li('meth.st.dedup'),
+    li('meth.st.denominator', {min: int(M.stance_min_expressed || 30)}),
+    li('meth.st.not_yet'),
+    li('meth.st.limits'),
+  ] : [li('meth.st.unavailable')];
+  const F = VE ? VE.fit || {} : null;
+  const hasPollField = VE && VE.table.some(r => r.poll != null);
+  const est = VE && F.status !== 'insufficient_data' ? [
+    li('meth.est.formula', {normalization: t(hasPollField ? 'meth.est.poll_field' : 'meth.est.all_candidates')}),
+    li('meth.est.inputs', {prior: n(F.prior_strength)}),
+    li(F.calibrated ? 'meth.est.calibrated' : 'meth.est.uncalibrated', {alpha: n(F.alpha), beta: n(F.beta), n: int(F.n_common || 0)}),
+    li('meth.est.field', {missing: (F.missing_youtube || []).length ? t('meth.est.missing', {names: F.missing_youtube.map(esc).join(', ')}) : ''}),
+    li('meth.est.interval'),
+    li('meth.est.validation'),
+    li('meth.est.unavailable_when'),
+  ] : [li('meth.est.unavailable')];
+  const card = $(`<div class="card" id="methodology"><h2>${t('meth.h')}</h2><p class="sub">${t('meth.sub')}</p>
+    ${section('attention', t('meth.att.h'), att)}${section('stance', t('meth.st.h'), sta)}${section('estimate', t('meth.est.h'), est)}</div>`);
+  host.appendChild(card);
+  host.querySelectorAll('.method-link').forEach(b => b.addEventListener('click', () => {
+    const d = document.getElementById('method-' + b.dataset.method);
+    if (d) { d.open = true; if (d.scrollIntoView) d.scrollIntoView({behavior: 'smooth', block: 'start'}); }
+  }));
+  return card;
+}
+
 // ---------------------------------------------------------------- current outlook (one lookback window)
 function renderLive(D){
 if (D && D.kind === 'commenters') return renderCommenters(D);
@@ -713,15 +765,16 @@ app.appendChild(tiles);
 
 const card = (id, h, sub, parent=app) => { const c = $(`<div class="card" id="${id}"><h2>${h}</h2><p class="sub">${sub}</p><div class="chart"></div></div>`); parent.appendChild(c); return c.querySelector('.chart'); };
 const g1 = $(`<div class="grid2"></div>`); app.appendChild(g1);
-const cShare = card('share', t('card.share.h'), t('card.share.sub'), g1);
+const mlink = (k) => ` <button type="button" class="method-link" data-method="${k}">${t('meth.link')}</button>`;
+const cShare = card('share', t('card.share.h'), t('card.share.sub') + mlink('attention'), g1);
 const cPoll = C ? card('poll', t('card.poll.h'), t('card.poll.sub', {alpha: fmt(C.alpha,2)}), g1) : null;
 const VE = M.vote_estimate || null;
-const cEst = VE ? card('estimate', t('card.est.h'), `${t('card.est.formula')} ${VE.fit.calibrated ? t('card.est.calibrated', {alpha: fmt(VE.fit.alpha,2), beta: fmt(VE.fit.beta,2)}) : t('card.est.uncalibrated')} ${t('card.est.disclaimer')}`) : null;
+const cEst = VE ? card('estimate', t('card.est.h'), `${t('card.est.formula')} ${VE.fit.calibrated ? t('card.est.calibrated', {alpha: fmt(VE.fit.alpha,2), beta: fmt(VE.fit.beta,2)}) : t('card.est.uncalibrated')} ${t('card.est.disclaimer')}${mlink('estimate')}`) : null;
 { const pc = document.getElementById('poll-reference'); if (pc) app.appendChild(pc); }   // rendered server-side whenever the poll average has values
 renderCandidates(D, app);
 const cTrend = card('trend', t('card.trend.h'), t('card.trend.sub', {n: D.trend.series.length}));
 const ST = M.stance && M.stance.candidates ? M.stance : null;
-const cStance = ST ? card('stance', t('card.stance.h'), t('card.stance.sub', {method: esc(ST._backend || '?')})) : null;
+const cStance = ST ? card('stance', t('card.stance.h'), t('card.stance.sub', {method: esc(ST._backend || '?')}) + mlink('stance')) : null;
 const SR = M.stance_rank || null;
 if (SR) {
   const mn = M.stance_min_expressed || 30, nr = SR.filter(r=>r.support_rank).length;
@@ -748,6 +801,7 @@ if (COV.length) {
   cc.querySelector('.scroll').innerHTML = `<table><thead><tr><th>${t('col.channel')}</th><th class="num">${t('cov.col.videos')}</th><th>${t('cov.col.first')}</th><th>${t('cov.col.last')}</th><th class="num">${t('cov.col.days')}</th><th>${t('cov.col.state')}</th></tr></thead><tbody>${
     COV.map(c=>`<tr><td>${esc(c.channel)}</td><td class="num">${int(c.videos)}</td><td class="nw">${esc(day(c.first))}</td><td class="nw">${esc(day(c.last))}</td><td class="num">${fmt(c.days_covered)} / ${esc(M.window_days ?? '?')}</td><td class="nw">${c.truncated ? t('cov.truncated') : t('cov.complete')}</td></tr>`).join('')}</tbody></table>`;
 }
+renderMethodology(D, app);
 app.appendChild($(`<details><summary>${t('params')}</summary><pre>${esc(JSON.stringify(M.config || {}, null, 2))}</pre></details>`));
 
 // ---------------------------------------------------------------- charts
